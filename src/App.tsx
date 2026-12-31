@@ -100,11 +100,11 @@ export default function App() {
   const seenNotifIds = useRef<Set<string>>(new Set());
   const initialNotifLoad = useRef(true);
 
-  const showToast = useCallback((title: string, body: string) => {
+  const showToast = useCallback((title: string, body: string, durationMs = 5000) => {
     setToast({ title, body });
     window.setTimeout(() => {
       setToast((prev) => (prev?.title === title && prev?.body === body ? null : prev));
-    }, 5000);
+    }, durationMs);
   }, []);
 
   // Resolve active theme
@@ -158,7 +158,7 @@ export default function App() {
             uid: user.uid,
             nickname: initialNickname,
             customTag: isHead ? 'Создатель' : '',
-            avatarUrl: user.photoURL || DEFAULT_AVATARS[0],
+            avatarUrl: (user.photoURL || DEFAULT_AVATARS[0]).slice(0, 500),
             points: 0,
             tokens: 0,
             hardestTrick: '',
@@ -350,8 +350,28 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
       showToast('Добро пожаловать!', 'Вы вошли через Google — весь прогресс сохраняется.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Не удалось войти через Google.';
-      showToast('Ошибка входа', msg);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      let hint = err instanceof Error ? err.message : 'Не удалось войти через Google.';
+
+      if (code === 'auth/popup-blocked') {
+        hint = 'Браузер заблокировал окно входа. Разрешите всплывающие окна для сайта или откройте приложение в новой вкладке.';
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        hint = 'Окно входа Google было закрыто до завершения. Попробуйте ещё раз и выберите аккаунт.';
+      } else if (code === 'auth/unauthorized-domain') {
+        hint = `Домен «${window.location.hostname}» не добавлен в разрешённые домены Firebase Authentication.`;
+      } else if (code === 'auth/operation-not-allowed') {
+        hint = 'Вход через Google не включён в Firebase Console (Authentication → Sign-in method → Google).';
+      } else if (code === 'auth/network-request-failed') {
+        hint = 'Ошибка сети. Проверьте интернет, отключите VPN/блокировщик рекламы и попробуйте снова.';
+      } else if (code === 'auth/web-storage-unsupported' || code === 'auth/third-party-cookie-blocked') {
+        hint = 'Браузер блокирует cookies/хранилище во встроенном окне. Откройте сайт в отдельной вкладке браузера.';
+      }
+
+      const fullMsg = code ? `${hint} (${code})` : hint;
+      showToast('Ошибка входа', fullMsg, 15000);
     } finally {
       setAuthBusy(false);
     }
