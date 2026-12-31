@@ -3,9 +3,9 @@ import { Check, Coins, Lock, ShoppingBag, Sparkles } from 'lucide-react';
 import {
   FRAME_CATALOG,
   SKIN_CATALOG,
-  getRoleFrame,
-  getUnlockedScoreFrames,
+  isFrameUnlockedForPlayer,
   isSkinUnlockedForPlayer,
+  parseCustomFrame,
   type FrameId,
   type PlayerProfile,
   type SkinId,
@@ -18,6 +18,7 @@ interface ShopViewProps {
   onEquipFrame: (frameId: FrameId) => Promise<void>;
   onBuySkin: (skinId: SkinId, price: number) => Promise<void>;
   onEquipSkin: (skinId: SkinId) => Promise<void>;
+  onOpenFrameCreator?: () => void;
   onSignInPrompt: () => void;
 }
 
@@ -27,6 +28,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
   onEquipFrame,
   onBuySkin,
   onEquipSkin,
+  onOpenFrameCreator,
   onSignInPrompt,
 }) => {
   const [section, setSection] = useState<'skins' | 'frames'>('skins');
@@ -34,16 +36,11 @@ export const ShopView: React.FC<ShopViewProps> = ({
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const tokens = currentUser?.tokens ?? 0;
-  const unlockedScoreFrames = currentUser ? getUnlockedScoreFrames(currentUser.points) : [];
-  const roleFrame = currentUser ? getRoleFrame(currentUser.role) : null;
+  const isSuper = currentUser?.role === 'super_admin';
+  const myCustomFrame = parseCustomFrame(currentUser?.customFrameJson);
 
   const isFrameOwned = (frameId: FrameId): boolean => {
-    if (!currentUser) return false;
-    return (
-      currentUser.ownedFrames.includes(frameId) ||
-      unlockedScoreFrames.includes(frameId) ||
-      roleFrame === frameId
-    );
+    return isFrameUnlockedForPlayer(frameId, currentUser);
   };
 
   const handleFrameAction = async (frameId: FrameId, price: number, owned: boolean) => {
@@ -156,13 +153,13 @@ export const ShopView: React.FC<ShopViewProps> = ({
             const isPointsGated = Boolean(skin.requiredPoints);
             const canAfford = !isPointsGated && tokens >= skin.price;
 
-            const priceLabel = isPointsGated
-              ? currentUser?.role === 'super_admin'
-                ? 'Сразу (Гл. админ)'
-                : `${skin.requiredPoints?.toLocaleString('ru-RU')}+ очков`
-              : skin.price === 0
-                ? 'Бесплатно'
-                : `${skin.price} NT`;
+            const priceLabel = isSuper
+              ? 'Открыто (Гл. админ)'
+              : isPointsGated
+                ? `${skin.requiredPoints?.toLocaleString('ru-RU')}+ очков`
+                : skin.price === 0
+                  ? 'Бесплатно'
+                  : `${skin.price} NT`;
 
             return (
               <div key={skin.id} className="nr-panel rounded-2xl p-5 flex flex-col justify-between gap-4">
@@ -226,6 +223,72 @@ export const ShopView: React.FC<ShopViewProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {/* Player's Custom Created Frame Card */}
+          <div className="nr-panel-glow rounded-2xl p-5 flex flex-col justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <AvatarBox
+                src={currentUser?.avatarUrl}
+                alt="Моя рамка"
+                frame="custom"
+                customFrame={myCustomFrame || {
+                  name: 'Своя рамка',
+                  baseShape: 'rounded',
+                  borderColor: '#f97316',
+                  secondaryColor: '#38bdf8',
+                  texture: 'shiny',
+                  thickness: 3,
+                  items: [],
+                }}
+                size="lg"
+              />
+              <div className="min-w-0 space-y-1">
+                <div className="text-[11px] text-[var(--nr-accent-bright)] font-medium">
+                  Своя рамка
+                </div>
+                <h3 className="font-display font-bold text-base truncate">
+                  {myCustomFrame?.name || 'Создай свою рамку'}
+                </h3>
+                <p className="text-xs text-[var(--nr-text-muted)]">
+                  Выбирай фигуры, смайлики, цвета и текстуры в редакторе
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/10">
+              {myCustomFrame && currentUser ? (
+                <button
+                  type="button"
+                  disabled={currentUser.activeFrame === 'custom' || busyId === 'custom'}
+                  onClick={() => handleFrameAction('custom', 0, true)}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap ${
+                    currentUser.activeFrame === 'custom'
+                      ? 'bg-emerald-600/30 border border-emerald-500/50 text-emerald-200'
+                      : 'border border-white/15 bg-black/40 text-white hover:border-[var(--nr-accent-bright)]'
+                  }`}
+                >
+                  {currentUser.activeFrame === 'custom' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Надето
+                    </>
+                  ) : (
+                    'Надеть'
+                  )}
+                </button>
+              ) : (
+                <span className="text-xs text-emerald-300 font-medium">Бесплатно</span>
+              )}
+              {onOpenFrameCreator && (
+                <button
+                  type="button"
+                  onClick={onOpenFrameCreator}
+                  className="nr-btn-primary px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap"
+                >
+                  Открыть редактор
+                </button>
+              )}
+            </div>
+          </div>
+
           {FRAME_CATALOG.map((frame) => {
             const owned = isFrameOwned(frame.id);
             const active = currentUser?.activeFrame === frame.id;
@@ -256,7 +319,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
 
                 <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
                   <span className="text-xs font-mono-num text-amber-300 font-semibold">
-                    {isShop ? `${frame.price} NT` : frame.requirement}
+                    {isSuper ? 'Открыто (Гл. админ)' : isShop ? `${frame.price} NT` : frame.requirement}
                   </span>
                   {owned ? (
                     <button

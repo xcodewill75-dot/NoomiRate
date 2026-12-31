@@ -4,6 +4,7 @@ import {
   canManageDuelsAndMail,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
+  parseCustomFrame,
   type Duel,
   type PlayerProfile,
 } from '../types/noomi';
@@ -286,9 +287,10 @@ export const DuelsView: React.FC<DuelsViewProps> = ({
                           <div className="flex items-center justify-between gap-3">
                             <div className="flex items-center gap-3 min-w-0">
                               <AvatarBox
-                                src={side.avatar}
+                                src={side.player?.avatarUrl || side.avatar}
                                 alt={side.name}
                                 frame={side.player ? getDefaultFrameForPlayer(side.player) : 'none'}
+                                customFrame={parseCustomFrame(side.player?.customFrameJson)}
                                 size="sm"
                               />
                               <div className="min-w-0">

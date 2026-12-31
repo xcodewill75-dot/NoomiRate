@@ -21,6 +21,7 @@
         "unlockedThemes": { "type": "array" },
         "activeTheme": { "type": "string", "maxLength": 30 },
         "verifiedColor": { "type": "string", "maxLength": 24 },
+        "customFrameJson": { "type": "string", "maxLength": 2000 },
         "wins": { "type": "integer" },
         "losses": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },

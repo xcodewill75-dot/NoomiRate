@@ -1,18 +1,26 @@
-import React, { useRef, useState } from 'react';
-import { Bot, CheckCircle2, Clock, Link2, Loader2, Upload, XCircle } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Bot, CheckCircle2, Clock, Link2, Loader2, Search, Upload, X, XCircle } from 'lucide-react';
 import {
   calculateNoomiTokens,
+  getDefaultFrameForPlayer,
+  parseCustomFrame,
   type PlayerProfile,
   type TrickSubmission,
   type TrickTemplate,
 } from '../types/noomi';
 import { formatShortTime, uploadMediaFile } from '../lib/upload';
+import { AvatarBox } from './AvatarBox';
 import { MediaPlayer } from './MediaPlayer';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface TricksViewProps {
   currentUser: PlayerProfile | null;
+  players: PlayerProfile[];
   tricks: TrickSubmission[];
   templates: TrickTemplate[];
+  initialPlayerUid?: string;
+  onClearInitialPlayer?: () => void;
+  onInspectPlayer?: (player: PlayerProfile) => void;
   onSubmitTrick: (payload: {
     trickName: string;
     description: string;
@@ -24,8 +32,12 @@ interface TricksViewProps {
 
 export const TricksView: React.FC<TricksViewProps> = ({
   currentUser,
+  players,
   tricks,
   templates,
+  initialPlayerUid = '',
+  onClearInitialPlayer,
+  onInspectPlayer,
   onSubmitTrick,
   onSignInPrompt,
 }) => {
@@ -36,8 +48,35 @@ export const TricksView: React.FC<TricksViewProps> = ({
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [filter, setFilter] = useState<'all' | 'mine' | 'pending' | 'approved'>('all');
+  const [filter, setFilter] = useState<'all' | 'others' | 'mine' | 'pending' | 'approved'>('all');
+  const [selectedPlayerUid, setSelectedPlayerUid] = useState<string>(initialPlayerUid);
+  const [searchQuery, setSearchQuery] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (initialPlayerUid) {
+      setSelectedPlayerUid(initialPlayerUid);
+      setFilter('all');
+    }
+  }, [initialPlayerUid]);
+
+  const authorsList = useMemo(() => {
+    const map = new Map<string, { uid: string; name: string; count: number }>();
+    for (const t of tricks) {
+      const existing = map.get(t.ownerUid);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        const live = players.find((p) => p.uid === t.ownerUid);
+        map.set(t.ownerUid, {
+          uid: t.ownerUid,
+          name: live?.nickname || t.ownerName,
+          count: 1,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ru'));
+  }, [tricks, players]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -101,9 +140,19 @@ export const TricksView: React.FC<TricksViewProps> = ({
   };
 
   const visibleTricks = tricks.filter((t) => {
-    if (filter === 'mine') return currentUser && t.ownerUid === currentUser.uid;
-    if (filter === 'pending') return t.status === 'pending';
-    if (filter === 'approved') return t.status === 'approved';
+    if (selectedPlayerUid && t.ownerUid !== selectedPlayerUid) return false;
+    if (filter === 'mine' && (!currentUser || t.ownerUid !== currentUser.uid)) return false;
+    if (filter === 'others' && currentUser && t.ownerUid === currentUser.uid) return false;
+    if (filter === 'pending' && t.status !== 'pending') return false;
+    if (filter === 'approved' && t.status !== 'approved') return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const live = players.find((p) => p.uid === t.ownerUid);
+      const matchTrick = t.trickName.toLowerCase().includes(q);
+      const matchOwner = (live?.nickname || t.ownerName).toLowerCase().includes(q);
+      const matchDesc = (t.description || '').toLowerCase().includes(q);
+      if (!matchTrick && !matchOwner && !matchDesc) return false;
+    }
     return true;
   });
 
@@ -313,93 +362,177 @@ export const TricksView: React.FC<TricksViewProps> = ({
 
       {/* Submissions Feed */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-display font-bold">Лента заявок на трюки</h3>
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--nr-surface)] border border-white/10">
-            {(
-              [
-                { id: 'all', label: 'Все' },
-                { id: 'mine', label: 'Мои' },
-                { id: 'pending', label: 'На проверке' },
-                { id: 'approved', label: 'Оценённые' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                  filter === tab.id ? 'bg-[var(--nr-accent)] text-white' : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-display font-bold">Все трюки игроков</h3>
+              <p className="text-xs text-[var(--nr-text-muted)]">
+                Смотри трюки других участников, фильтруй по игроку или ищи по названию трюка
+              </p>
+            </div>
+            <span className="text-xs font-mono-num text-[var(--nr-text-muted)]">
+              Показано: {visibleTricks.length} из {tricks.length}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[var(--nr-surface)] border border-white/10">
+              {(
+                [
+                  { id: 'all', label: 'Все' },
+                  { id: 'others', label: 'Других игроков' },
+                  { id: 'mine', label: 'Мои' },
+                  { id: 'pending', label: 'На проверке' },
+                  { id: 'approved', label: 'Оценённые' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
+                    filter === tab.id ? 'bg-[var(--nr-accent)] text-white' : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <select
+              value={selectedPlayerUid}
+              onChange={(e) => {
+                setSelectedPlayerUid(e.target.value);
+                if (!e.target.value && onClearInitialPlayer) onClearInitialPlayer();
+              }}
+              className="px-3 py-2 rounded-lg bg-[var(--nr-surface)] border border-white/10 text-xs text-white focus:outline-none focus:border-[var(--nr-accent-bright)]"
+            >
+              <option value="">Все игроки ({authorsList.length})</option>
+              {authorsList.map((a) => (
+                <option key={a.uid} value={a.uid}>
+                  {a.name} ({a.count})
+                </option>
+              ))}
+            </select>
+
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Поиск трюка или игрока..."
+                className="w-full pl-8 pr-8 py-2 rounded-lg bg-[var(--nr-surface)] border border-white/10 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-[var(--nr-accent-bright)]"
+              />
+              {(searchQuery || selectedPlayerUid) && (
+                <button
+                  type="button"
+                  aria-label="Сбросить фильтры"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedPlayerUid('');
+                    if (onClearInitialPlayer) onClearInitialPlayer();
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         {visibleTricks.length === 0 ? (
           <div className="nr-panel rounded-2xl p-8 text-center text-sm text-neutral-400">
-            Заявок пока нет.
+            По этому фильтру трюки не найдены.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {visibleTricks.map((t) => (
-              <article key={t.id} className="nr-panel rounded-2xl p-5 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h4 className="font-display font-bold text-base truncate">{t.trickName}</h4>
-                    <div className="text-xs text-neutral-400 mt-0.5 flex flex-wrap items-center gap-1.5">
-                      <span>{t.ownerName}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatShortTime(t.createdAt)}</span>
+            {visibleTricks.map((t) => {
+              const liveOwner = players.find((p) => p.uid === t.ownerUid);
+              const ownerFrame = liveOwner ? getDefaultFrameForPlayer(liveOwner) : 'none';
+              const ownerCustomFrame = parseCustomFrame(liveOwner?.customFrameJson);
+              const ownerName = liveOwner?.nickname || t.ownerName;
+
+              return (
+                <article key={t.id} className="nr-panel rounded-2xl p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (liveOwner && onInspectPlayer) onInspectPlayer(liveOwner);
+                      }}
+                      className="flex items-center gap-3 min-w-0 text-left group"
+                    >
+                      <AvatarBox
+                        src={liveOwner?.avatarUrl || t.ownerAvatar}
+                        alt={ownerName}
+                        frame={ownerFrame}
+                        customFrame={ownerCustomFrame}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <h4 className="font-display font-bold text-base truncate group-hover:text-[var(--nr-accent-bright)] transition-colors">
+                          {t.trickName}
+                        </h4>
+                        <div className="text-xs text-neutral-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span className="text-neutral-200 font-medium inline-flex items-center gap-1">
+                            {ownerName}
+                            {liveOwner?.role === 'super_admin' && (
+                              <VerifiedBadge color={liveOwner.verifiedColor || 'blue'} size="xs" />
+                            )}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatShortTime(t.createdAt)}</span>
+                        </div>
+                      </div>
+                    </button>
+                    <div className="text-xs font-medium shrink-0 flex items-center gap-1.5">
+                      {t.status === 'approved' && (
+                        <span className="text-emerald-400 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          +{t.pointsAwarded} б.
+                        </span>
+                      )}
+                      {t.status === 'pending' && (
+                        <span className="text-amber-300 flex items-center gap-1">
+                          <Clock className="w-3.5 h-3.5" />
+                          На проверке
+                        </span>
+                      )}
+                      {t.status === 'rejected' && (
+                        <span className="text-red-400 flex items-center gap-1">
+                          <XCircle className="w-3.5 h-3.5" />
+                          Отклонено
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div className="text-xs font-medium shrink-0 flex items-center gap-1.5">
-                    {t.status === 'approved' && (
-                      <span className="text-emerald-400 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        +{t.pointsAwarded} б.
-                      </span>
-                    )}
-                    {t.status === 'pending' && (
-                      <span className="text-amber-300 flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5" />
-                        На проверке
-                      </span>
-                    )}
-                    {t.status === 'rejected' && (
-                      <span className="text-red-400 flex items-center gap-1">
-                        <XCircle className="w-3.5 h-3.5" />
-                        Отклонено
-                      </span>
+
+                  <MediaPlayer url={t.videoUrl} title={t.trickName} compact />
+
+                  {t.description && <p className="text-xs text-neutral-300">{t.description}</p>}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400 pt-2 border-t border-white/10">
+                    <span>
+                      {t.autoRatedByAi
+                        ? 'Оценено ИИ автоматически'
+                        : t.reviewedByName
+                          ? `Проверил: ${t.reviewedByName}`
+                          : 'Ожидает проверки админа'}
+                    </span>
+                    {t.tokensAwarded > 0 && (
+                      <span className="text-amber-300 font-mono-num">+{t.tokensAwarded} NT</span>
                     )}
                   </div>
-                </div>
-
-                <MediaPlayer url={t.videoUrl} title={t.trickName} compact />
-
-                {t.description && <p className="text-xs text-neutral-300">{t.description}</p>}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400 pt-2 border-t border-white/10">
-                  <span>
-                    {t.autoRatedByAi
-                      ? 'Оценено ИИ автоматически'
-                      : t.reviewedByName
-                        ? `Проверил: ${t.reviewedByName}`
-                        : 'Ожидает проверки админа'}
-                  </span>
-                  {t.tokensAwarded > 0 && (
-                    <span className="text-amber-300 font-mono-num">+{t.tokensAwarded} NT</span>
+                  {(t.aiReason || t.reviewNote) && (
+                    <p className="text-xs text-neutral-300 bg-black/30 rounded-lg px-3 py-2 border border-white/5">
+                      {t.reviewNote || t.aiReason}
+                    </p>
                   )}
-                </div>
-                {(t.aiReason || t.reviewNote) && (
-                  <p className="text-xs text-neutral-300 bg-black/30 rounded-lg px-3 py-2 border border-white/5">
-                    {t.reviewNote || t.aiReason}
-                  </p>
-                )}
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

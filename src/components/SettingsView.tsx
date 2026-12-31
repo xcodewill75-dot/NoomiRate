@@ -6,6 +6,7 @@ import {
   REGULAR_THEMES,
   getDefaultFrameForPlayer,
   isNewYearThemeAvailable,
+  parseCustomFrame,
   type KeyRequest,
   type PlayerProfile,
   type ThemeId,
@@ -409,6 +410,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               src={avatarUrl}
               alt={nickname || 'Аватар'}
               frame={currentUser ? getDefaultFrameForPlayer(currentUser) : 'none'}
+              customFrame={parseCustomFrame(currentUser?.customFrameJson)}
               size="xl"
             />
             <div className="space-y-2 text-xs text-neutral-300 flex-1 w-full">

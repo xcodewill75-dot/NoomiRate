@@ -8,6 +8,7 @@ import {
   getNoomiFaceLevel,
   getRoleLabel,
   isSkinUnlockedForPlayer,
+  parseCustomFrame,
   type PlayerProfile,
   type ThemeId,
 } from '../types/noomi';
@@ -193,6 +194,7 @@ export const TierListView: React.FC<TierListViewProps> = ({
                         src={player.avatarUrl}
                         alt={player.nickname}
                         frame={frame}
+                        customFrame={parseCustomFrame(player.customFrameJson)}
                         size="xl"
                       />
                       <div className="min-w-0 space-y-1">
@@ -342,6 +344,7 @@ export const TierListView: React.FC<TierListViewProps> = ({
                               src={player.avatarUrl}
                               alt={player.nickname}
                               frame={frame}
+                              customFrame={parseCustomFrame(player.customFrameJson)}
                               size="sm"
                             />
                             <div className="min-w-0">

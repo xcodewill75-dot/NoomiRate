@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon, Loader2, Reply, Send, Trash2, Video, X } from 'lucide-react';
 import {
   canManageDuelsAndMail,
+  getDefaultFrameForPlayer,
   getNoomiFaceLevel,
   getRoleLabel,
+  parseCustomFrame,
   type ChatMessage,
   type PlayerProfile,
 } from '../types/noomi';
@@ -133,9 +135,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 className={`flex gap-3 group ${isMine ? 'flex-row-reverse' : 'flex-row'}`}
               >
                 <AvatarBox
-                  src={m.senderAvatar}
+                  src={liveSender?.avatarUrl || m.senderAvatar}
                   alt={m.senderName}
-                  frame={m.senderFrame}
+                  frame={liveSender ? getDefaultFrameForPlayer(liveSender) : m.senderFrame}
+                  customFrame={parseCustomFrame(liveSender?.customFrameJson)}
                   size="sm"
                 />
                 <div className={`max-w-[78%] space-y-1 ${isMine ? 'items-end flex flex-col' : ''}`}>

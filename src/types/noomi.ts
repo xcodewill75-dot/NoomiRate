@@ -41,7 +41,70 @@ export type FrameId =
   | 'candy_frame'
   | 'crystal'
   | 'plasma'
-  | 'obsidian_diamond';
+  | 'obsidian_diamond'
+  | 'custom';
+
+export type FrameTextureId =
+  | 'solid'
+  | 'shiny'
+  | 'glow'
+  | 'ice_glow'
+  | 'fire_shiny'
+  | 'gradient'
+  | 'rainbow'
+  | 'metallic'
+  | 'frost'
+  | 'sparkle';
+
+export type FrameBaseShape =
+  | 'rounded'
+  | 'square'
+  | 'circle'
+  | 'hexagon'
+  | 'diamond';
+
+export type FrameDecorType =
+  | 'circle'
+  | 'square'
+  | 'triangle'
+  | 'diamond'
+  | 'star'
+  | 'hexagon'
+  | 'heart'
+  | 'lightning'
+  | 'crown'
+  | 'ring'
+  | 'emoji';
+
+export type FrameDecorPosition =
+  | 'top-left'
+  | 'top'
+  | 'top-right'
+  | 'left'
+  | 'right'
+  | 'bottom-left'
+  | 'bottom'
+  | 'bottom-right';
+
+export interface FrameDecorItem {
+  id: string;
+  type: FrameDecorType;
+  position: FrameDecorPosition;
+  color: string;
+  texture: FrameTextureId;
+  emoji?: string;
+  size: 'sm' | 'md' | 'lg';
+}
+
+export interface CustomFrameConfig {
+  name: string;
+  baseShape: FrameBaseShape;
+  borderColor: string;
+  secondaryColor: string;
+  texture: FrameTextureId;
+  thickness: number;
+  items: FrameDecorItem[];
+}
 
 export type SkinId =
   | 'default'
@@ -72,6 +135,7 @@ export interface PlayerProfile {
   unlockedThemes: ThemeId[];
   activeTheme: ThemeId;
   verifiedColor?: VerifiedBadgeColor;
+  customFrameJson?: string;
   wins: number;
   losses: number;
   createdAt?: unknown;
@@ -302,15 +366,27 @@ export function getRoleFrame(role: UserRole): FrameId | null {
   return null;
 }
 
-export function getDefaultFrameForPlayer(player: Pick<PlayerProfile, 'role' | 'points' | 'activeFrame' | 'ownedFrames'>): FrameId {
+export function isFrameUnlockedForPlayer(
+  frameId: FrameId,
+  player: Pick<PlayerProfile, 'role' | 'points' | 'ownedFrames'> | null,
+): boolean {
+  if (frameId === 'none' || frameId === 'custom') return true;
+  if (!player) return false;
+  if (player.role === 'super_admin') return true;
+  const scoreFrames = getUnlockedScoreFrames(player.points);
+  const roleFrame = getRoleFrame(player.role);
+  return (
+    player.ownedFrames.includes(frameId) ||
+    scoreFrames.includes(frameId) ||
+    roleFrame === frameId
+  );
+}
+
+export function getDefaultFrameForPlayer(
+  player: Pick<PlayerProfile, 'role' | 'points' | 'activeFrame' | 'ownedFrames'>,
+): FrameId {
   if (player.activeFrame && player.activeFrame !== 'none') {
-    const scoreFrames = getUnlockedScoreFrames(player.points);
-    const roleFrame = getRoleFrame(player.role);
-    if (
-      player.ownedFrames.includes(player.activeFrame) ||
-      scoreFrames.includes(player.activeFrame) ||
-      roleFrame === player.activeFrame
-    ) {
+    if (isFrameUnlockedForPlayer(player.activeFrame, player)) {
       return player.activeFrame;
     }
   }
@@ -321,6 +397,132 @@ export function getDefaultFrameForPlayer(player: Pick<PlayerProfile, 'role' | 'p
   if (player.points >= 2500) return 'silver';
   if (player.points >= 1000) return 'bronze';
   return 'none';
+}
+
+export const FRAME_TEXTURES: Array<{ id: FrameTextureId; label: string; description: string }> = [
+  { id: 'solid', label: 'Обычный', description: 'Ровный матовый цвет' },
+  { id: 'shiny', label: 'Блестящий', description: 'Глянцевый отблеск и перелив' },
+  { id: 'glow', label: 'Светящийся', description: 'Яркое неоновое сияние' },
+  { id: 'ice_glow', label: 'Светящийся лёд', description: 'Морозное голубое свечение' },
+  { id: 'fire_shiny', label: 'Блестящий огонь', description: 'Горячий янтарно-алый блеск' },
+  { id: 'gradient', label: 'Градиент', description: 'Плавный переход двух цветов' },
+  { id: 'rainbow', label: 'Радужный', description: 'Живой перелив всех цветов' },
+  { id: 'metallic', label: 'Металлик', description: 'Полированный металл с бликом' },
+  { id: 'frost', label: 'Морозный иней', description: 'Хрустальный ледяной контур' },
+  { id: 'sparkle', label: 'Искры', description: 'Мерцающий эффект глиттера' },
+];
+
+export const FRAME_BASE_SHAPES: Array<{ id: FrameBaseShape; label: string }> = [
+  { id: 'rounded', label: 'Стандарт' },
+  { id: 'square', label: 'Квадрат' },
+  { id: 'circle', label: 'Круг' },
+  { id: 'hexagon', label: 'Шестиугольник' },
+  { id: 'diamond', label: 'Ромб' },
+];
+
+export const FRAME_DECOR_TYPES: Array<{ id: FrameDecorType; label: string }> = [
+  { id: 'circle', label: 'Круг' },
+  { id: 'square', label: 'Квадрат' },
+  { id: 'triangle', label: 'Треугольник' },
+  { id: 'diamond', label: 'Ромб' },
+  { id: 'star', label: 'Звезда' },
+  { id: 'hexagon', label: '6-угольник' },
+  { id: 'heart', label: 'Сердце' },
+  { id: 'lightning', label: 'Молния' },
+  { id: 'crown', label: 'Корона' },
+  { id: 'ring', label: 'Кольцо' },
+  { id: 'emoji', label: 'Смайлик' },
+];
+
+export const FRAME_POSITIONS: Array<{ id: FrameDecorPosition; label: string }> = [
+  { id: 'top-left', label: 'Лев. верх' },
+  { id: 'top', label: 'Верх' },
+  { id: 'top-right', label: 'Прав. верх' },
+  { id: 'left', label: 'Лево' },
+  { id: 'right', label: 'Право' },
+  { id: 'bottom-left', label: 'Лев. низ' },
+  { id: 'bottom', label: 'Низ' },
+  { id: 'bottom-right', label: 'Прав. низ' },
+];
+
+export const DEFAULT_CUSTOM_FRAME: CustomFrameConfig = {
+  name: 'Моя рамка',
+  baseShape: 'rounded',
+  borderColor: '#ffffff',
+  secondaryColor: '#38bdf8',
+  texture: 'solid',
+  thickness: 3,
+  items: [],
+};
+
+const VALID_TEXTURES = new Set<string>(FRAME_TEXTURES.map((t) => t.id));
+const VALID_SHAPES = new Set<string>(FRAME_BASE_SHAPES.map((s) => s.id));
+const VALID_DECOR_TYPES = new Set<string>(FRAME_DECOR_TYPES.map((d) => d.id));
+const VALID_POSITIONS = new Set<string>(FRAME_POSITIONS.map((p) => p.id));
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function safeHex(val: unknown, fallback: string): string {
+  return typeof val === 'string' && HEX_COLOR_RE.test(val) ? val : fallback;
+}
+
+export function parseCustomFrame(json?: string | null): CustomFrameConfig | null {
+  if (!json || typeof json !== 'string') return null;
+  try {
+    const raw = JSON.parse(json) as Partial<CustomFrameConfig>;
+    if (!raw || typeof raw !== 'object') return null;
+    const rawItems: unknown[] = Array.isArray(raw.items) ? raw.items.slice(0, 8) : [];
+    const items: FrameDecorItem[] = rawItems
+      .filter((it): it is Partial<FrameDecorItem> => Boolean(it) && typeof it === 'object')
+      .map((it, idx) => ({
+        id: typeof it.id === 'string' && it.id.length <= 24 ? it.id : `d${idx}`,
+        type: VALID_DECOR_TYPES.has(String(it.type)) ? (it.type as FrameDecorType) : 'star',
+        position: VALID_POSITIONS.has(String(it.position))
+          ? (it.position as FrameDecorPosition)
+          : 'top-right',
+        color: safeHex(it.color, '#facc15'),
+        texture: VALID_TEXTURES.has(String(it.texture)) ? (it.texture as FrameTextureId) : 'solid',
+        emoji: typeof it.emoji === 'string' ? Array.from(it.emoji).slice(0, 2).join('') : '🔥',
+        size: it.size === 'sm' || it.size === 'lg' ? it.size : 'md',
+      }));
+
+    return {
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 32) : 'Моя рамка',
+      baseShape: VALID_SHAPES.has(String(raw.baseShape))
+        ? (raw.baseShape as FrameBaseShape)
+        : 'rounded',
+      borderColor: safeHex(raw.borderColor, '#ffffff'),
+      secondaryColor: safeHex(raw.secondaryColor, '#38bdf8'),
+      texture: VALID_TEXTURES.has(String(raw.texture)) ? (raw.texture as FrameTextureId) : 'solid',
+      thickness:
+        typeof raw.thickness === 'number' && Number.isFinite(raw.thickness)
+          ? Math.max(2, Math.min(6, Math.round(raw.thickness)))
+          : 3,
+      items,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function serializeCustomFrame(cfg: CustomFrameConfig): string {
+  const clean: CustomFrameConfig = {
+    name: (cfg.name || 'Моя рамка').trim().slice(0, 32),
+    baseShape: VALID_SHAPES.has(cfg.baseShape) ? cfg.baseShape : 'rounded',
+    borderColor: safeHex(cfg.borderColor, '#ffffff'),
+    secondaryColor: safeHex(cfg.secondaryColor, '#38bdf8'),
+    texture: VALID_TEXTURES.has(cfg.texture) ? cfg.texture : 'solid',
+    thickness: Math.max(2, Math.min(6, Math.round(cfg.thickness || 3))),
+    items: (cfg.items || []).slice(0, 8).map((it, idx) => ({
+      id: (it.id || `d${idx}`).slice(0, 24),
+      type: VALID_DECOR_TYPES.has(it.type) ? it.type : 'star',
+      position: VALID_POSITIONS.has(it.position) ? it.position : 'top-right',
+      color: safeHex(it.color, '#facc15'),
+      texture: VALID_TEXTURES.has(it.texture) ? it.texture : 'solid',
+      ...(it.type === 'emoji' ? { emoji: Array.from(it.emoji || '🔥').slice(0, 2).join('') } : {}),
+      size: it.size === 'sm' || it.size === 'lg' ? it.size : 'md',
+    })),
+  };
+  return JSON.stringify(clean).slice(0, 2000);
 }
 
 export function normalizeTrickName(name: string): string {
@@ -369,7 +571,7 @@ export function isSkinUnlockedForPlayer(
 ): boolean {
   if (skin.id === 'default') return true;
   if (!player) return false;
-  if (skin.superAdminInstant && player.role === 'super_admin') return true;
+  if (player.role === 'super_admin') return true;
   if (skin.requiredPoints && player.points >= skin.requiredPoints) return true;
   return player.ownedSkins.includes(skin.id);
 }

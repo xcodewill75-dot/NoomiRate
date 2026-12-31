@@ -77,7 +77,7 @@ service cloud.firestore {
         'uid', 'nickname', 'customTag', 'avatarUrl', 'points', 'tokens',
         'hardestTrick', 'elo', 'role', 'activeFrame', 'activeSkin',
         'ownedFrames', 'ownedSkins', 'unlockedThemes', 'activeTheme',
-        'verifiedColor', 'wins', 'losses', 'createdAt', 'updatedAt'
+        'verifiedColor', 'customFrameJson', 'wins', 'losses', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
       isStr(data.nickname, 1, 40) &&
@@ -95,6 +95,7 @@ service cloud.firestore {
       isBoundedList(data.unlockedThemes, 30) &&
       isStr(data.activeTheme, 1, 30) &&
       (!('verifiedColor' in data) || isStr(data.verifiedColor, 1, 24)) &&
+      (!('customFrameJson' in data) || isStr(data.customFrameJson, 0, 2000)) &&
       data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
       data.losses is int && data.losses >= 0 && data.losses <= 100000;
     }
@@ -331,7 +332,7 @@ service cloud.firestore {
           (
             request.auth.uid == uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'nickname', 'customTag', 'avatarUrl', 'activeFrame', 'activeSkin', 'activeTheme', 'updatedAt'
+              'nickname', 'customTag', 'avatarUrl', 'activeFrame', 'activeSkin', 'activeTheme', 'customFrameJson', 'updatedAt'
             ]) &&
             (incoming().activeTheme != 'rainbow' || ('rainbow' in existing().unlockedThemes)) &&
             (incoming().activeSkin != 'gold_tier' || existing().points >= 5000 || existing().role == 'super_admin')

@@ -38,6 +38,7 @@ import {
   getDefaultFrameForPlayer,
   isNewYearThemeAvailable,
   normalizeTrickName,
+  parseCustomFrame,
   type AdminMail,
   type AppNotification,
   type ChatMessage,
@@ -59,19 +60,30 @@ import { TierListView } from './components/TierListView';
 import { TricksView } from './components/TricksView';
 import { DuelsView } from './components/DuelsView';
 import { ShopView } from './components/ShopView';
+import { FrameCreatorView } from './components/FrameCreatorView';
 import { ChatView } from './components/ChatView';
 import { MailView } from './components/MailView';
 import { SettingsView } from './components/SettingsView';
 import { AdminView } from './components/AdminView';
 import { PlayerModal } from './components/PlayerModal';
 
-type NavView = 'tierlist' | 'tricks' | 'duels' | 'shop' | 'chat' | 'mail' | 'settings' | 'admin';
+type NavView =
+  | 'tierlist'
+  | 'tricks'
+  | 'duels'
+  | 'shop'
+  | 'framecreator'
+  | 'chat'
+  | 'mail'
+  | 'settings'
+  | 'admin';
 
 const PRIMARY_NAV: Array<{ id: NavView; label: string }> = [
   { id: 'tierlist', label: 'Тир-лист' },
   { id: 'tricks', label: 'Трюки' },
   { id: 'duels', label: 'Дуэли' },
   { id: 'shop', label: 'Магазин' },
+  { id: 'framecreator', label: 'Создание рамок' },
   { id: 'chat', label: 'Чат' },
 ];
 
@@ -87,6 +99,7 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [inspectedPlayer, setInspectedPlayer] = useState<PlayerProfile | null>(null);
   const [duelOpponent, setDuelOpponent] = useState<PlayerProfile | null>(null);
+  const [tricksFilterPlayerUid, setTricksFilterPlayerUid] = useState<string>('');
 
   // Public Firestore collections
   const [players, setPlayers] = useState<PlayerProfile[]>([]);
@@ -212,7 +225,7 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'players'),
     );
 
-    const qTricks = query(collection(db, 'tricks'), orderBy('createdAt', 'desc'), limit(60));
+    const qTricks = query(collection(db, 'tricks'), orderBy('createdAt', 'desc'), limit(150));
     const unsubTricks = onSnapshot(
       qTricks,
       (snap) => {
@@ -1008,6 +1021,61 @@ export default function App() {
     }
   };
 
+  const handleSaveCustomFrame = async (json: string, equipNow: boolean) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        customFrameJson: json.slice(0, 2000),
+        ...(equipNow ? { activeFrame: 'custom' as FrameId } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleAdjustTokens = async (target: PlayerProfile, delta: number) => {
+    if (!currentUser || currentUser.role !== 'super_admin') return;
+    const nextTokens = Math.max(0, Math.min(1000000, Math.floor(target.tokens + delta)));
+    try {
+      await updateDoc(doc(db, 'players', target.uid), {
+        tokens: nextTokens,
+        updatedAt: serverTimestamp(),
+      });
+      if (target.uid !== currentUser.uid && delta > 0) {
+        await pushNotification(
+          target.uid,
+          'Начислены монеты!',
+          `Главный админ выдал вам +${Math.floor(delta)} NoomiTokens (всего ${nextTokens} NT).`,
+          'gift',
+        );
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleAdjustElo = async (target: PlayerProfile, nextElo: number) => {
+    if (!currentUser || currentUser.role !== 'super_admin') return;
+    const clamped = Math.max(0, Math.min(120, Math.floor(nextElo)));
+    try {
+      await updateDoc(doc(db, 'players', target.uid), {
+        elo: clamped,
+        updatedAt: serverTimestamp(),
+      });
+      if (target.uid !== currentUser.uid) {
+        await pushNotification(
+          target.uid,
+          'Обновление Эло NoomiFace',
+          `Главный админ установил вам ${clamped}/120 эло.`,
+          'duel',
+        );
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
   const handleSaveTemplate = async (trickName: string, points: number, notes: string) => {
     if (!currentUser) return;
     try {
@@ -1189,6 +1257,7 @@ export default function App() {
                   src={currentUser.avatarUrl}
                   alt={currentUser.nickname}
                   frame={getDefaultFrameForPlayer(currentUser)}
+                  customFrame={parseCustomFrame(currentUser.customFrameJson)}
                   size="xs"
                 />
                 <span className="text-xs font-semibold text-white max-w-[140px] hidden sm:inline-flex items-center gap-1 min-w-0">
@@ -1354,8 +1423,12 @@ export default function App() {
         {view === 'tricks' && (
           <TricksView
             currentUser={currentUser}
+            players={players}
             tricks={tricks}
             templates={templates}
+            initialPlayerUid={tricksFilterPlayerUid}
+            onClearInitialPlayer={() => setTricksFilterPlayerUid('')}
+            onInspectPlayer={(p) => setInspectedPlayer(p)}
             onSubmitTrick={handleSubmitTrick}
             onSignInPrompt={handleGoogleSignIn}
           />
@@ -1383,6 +1456,15 @@ export default function App() {
             onEquipFrame={handleEquipFrame}
             onBuySkin={handleBuySkin}
             onEquipSkin={handleEquipSkin}
+            onOpenFrameCreator={() => setView('framecreator')}
+            onSignInPrompt={handleGoogleSignIn}
+          />
+        )}
+
+        {view === 'framecreator' && (
+          <FrameCreatorView
+            currentUser={currentUser}
+            onSaveCustomFrame={handleSaveCustomFrame}
             onSignInPrompt={handleGoogleSignIn}
           />
         )}
@@ -1438,6 +1520,8 @@ export default function App() {
             onRejectKeyRequest={handleRejectKeyRequest}
             onReplyMail={handleReplyMail}
             onChangeVerifiedColor={handleChangeVerifiedColor}
+            onAdjustTokens={handleAdjustTokens}
+            onAdjustElo={handleAdjustElo}
           />
         )}
       </main>
@@ -1450,14 +1534,24 @@ export default function App() {
 
       {/* Player Inspection Modal */}
       <PlayerModal
-        player={inspectedPlayer}
+        player={
+          inspectedPlayer
+            ? players.find((p) => p.uid === inspectedPlayer.uid) || inspectedPlayer
+            : null
+        }
         currentUser={currentUser}
         onClose={() => setInspectedPlayer(null)}
         onChallenge={(p) => {
           setDuelOpponent(p);
           setView('duels');
         }}
+        onViewTricks={(p) => {
+          setTricksFilterPlayerUid(p.uid);
+          setView('tricks');
+        }}
         onGiftFrame={handleGiftFrame}
+        onAdjustTokens={handleAdjustTokens}
+        onAdjustElo={handleAdjustElo}
       />
 
       {/* Push Toast */}

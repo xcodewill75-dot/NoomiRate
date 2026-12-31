@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { Bot, Check, Gift, KeyRound, Loader2, Mail, Shield, Trash2, Users, X } from 'lucide-react';
+import { Bot, Check, Coins, Gift, KeyRound, Loader2, Mail, Shield, Trash2, Users, X, Zap } from 'lucide-react';
 import {
   FRAME_CATALOG,
   VERIFIED_BADGE_COLORS,
   calculateNoomiTokens,
   getDefaultFrameForPlayer,
+  getNoomiFaceLevel,
   getRoleLabel,
+  parseCustomFrame,
   type AdminMail,
   type FrameId,
   type KeyRequest,
@@ -37,6 +39,8 @@ interface AdminViewProps {
   onRejectKeyRequest: (req: KeyRequest) => Promise<void>;
   onReplyMail: (mail: AdminMail, reply: string) => Promise<void>;
   onChangeVerifiedColor: (color: VerifiedBadgeColor) => Promise<void>;
+  onAdjustTokens: (target: PlayerProfile, delta: number) => Promise<void>;
+  onAdjustElo: (target: PlayerProfile, nextElo: number) => Promise<void>;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -56,6 +60,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onRejectKeyRequest,
   onReplyMail,
   onChangeVerifiedColor,
+  onAdjustTokens,
+  onAdjustElo,
 }) => {
   const isSuper = currentUser.role === 'super_admin';
   const isFullAdmin = isSuper || currentUser.role === 'admin';
@@ -65,6 +71,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [trickNotes, setTrickNotes] = useState<Record<string, string>>({});
   const [saveAsTemplate, setSaveAsTemplate] = useState<Record<string, boolean>>({});
   const [giftSelect, setGiftSelect] = useState<Record<string, FrameId>>({});
+  const [tokenInputs, setTokenInputs] = useState<Record<string, string>>({});
+  const [eloInputs, setEloInputs] = useState<Record<string, string>>({});
+  const [selfTokenAmt, setSelfTokenAmt] = useState('500');
+  const [selfEloAmt, setSelfEloAmt] = useState('120');
   const [mailReplies, setMailReplies] = useState<Record<string, string>>({});
   const [tplName, setTplName] = useState('');
   const [tplPoints, setTplPoints] = useState('150');
@@ -134,6 +144,109 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {/* Head Admin Quick Self-Grant: Coins & Elo */}
+        {isSuper && (
+          <div className="pt-4 border-t border-white/10 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl bg-black/35 border border-amber-400/25 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-amber-200 flex items-center gap-1.5">
+                  <Coins className="w-4 h-4 text-amber-300" />
+                  Выдать себе монеты (NoomiTokens)
+                </span>
+                <span className="font-mono-num text-amber-300 font-bold">{currentUser.tokens} NT</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={selfTokenAmt}
+                  onChange={(e) => setSelfTokenAmt(e.target.value)}
+                  className="w-24 px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/15 text-xs font-mono-num text-white"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const amt = Math.max(1, Math.floor(Number(selfTokenAmt) || 0));
+                    await onAdjustTokens(currentUser, amt);
+                    setStatusMsg(`Себе выдано +${amt} NT!`);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500/25 border border-amber-400/45 text-xs font-semibold text-amber-100 hover:bg-amber-500/35"
+                >
+                  + Выдать
+                </button>
+                {[100, 500, 1000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={async () => {
+                      await onAdjustTokens(currentUser, preset);
+                      setStatusMsg(`Себе выдано +${preset} NT!`);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-white/10 bg-white/5 text-[11px] font-mono-num text-neutral-200 hover:text-white hover:border-amber-400/40"
+                  >
+                    +{preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/35 border border-sky-400/25 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-sky-200 flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 text-sky-300" />
+                  Выдать себе Эло (NoomiFace)
+                </span>
+                <span className="font-mono-num text-sky-300 font-bold">
+                  {currentUser.elo}/120 (Ур. {getNoomiFaceLevel(currentUser.elo).level})
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={120}
+                  value={selfEloAmt}
+                  onChange={(e) => setSelfEloAmt(e.target.value)}
+                  className="w-20 px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/15 text-xs font-mono-num text-white"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next = Math.max(0, Math.min(120, Math.floor(Number(selfEloAmt) || 0)));
+                    await onAdjustElo(currentUser, next);
+                    setStatusMsg(`Ваше Эло обновлено: ${next}/120.`);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-sky-500/25 border border-sky-400/45 text-xs font-semibold text-sky-100 hover:bg-sky-500/35"
+                >
+                  Задать Эло
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next = Math.min(120, currentUser.elo + 20);
+                    await onAdjustElo(currentUser, next);
+                    setStatusMsg(`Себе выдано +20 эло (${next}/120).`);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-white/10 bg-white/5 text-[11px] font-mono-num text-neutral-200 hover:text-white hover:border-sky-400/40"
+                >
+                  +20
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onAdjustElo(currentUser, 120);
+                    setStatusMsg('Установлено максимальное Эло: 120/120!');
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-white/10 bg-white/5 text-[11px] font-mono-num text-neutral-200 hover:text-white hover:border-sky-400/40"
+                >
+                  Макс 120
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -319,8 +432,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <thead>
                 <tr className="border-b border-white/10 text-neutral-400">
                   <th className="py-3 px-4 font-medium">Игрок</th>
-                  <th className="py-3 px-4 font-medium">Баллы / NT</th>
+                  <th className="py-3 px-4 font-medium">Статистика</th>
                   <th className="py-3 px-4 font-medium">Роль</th>
+                  {isSuper && <th className="py-3 px-4 font-medium">Монеты (NT)</th>}
+                  {isSuper && <th className="py-3 px-4 font-medium">Эло (0–120)</th>}
                   {isSuper && <th className="py-3 px-4 font-medium">Подарить рамку</th>}
                 </tr>
               </thead>
@@ -333,6 +448,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           src={p.avatarUrl}
                           alt={p.nickname}
                           frame={getDefaultFrameForPlayer(p)}
+                          customFrame={parseCustomFrame(p.customFrameJson)}
                           size="sm"
                         />
                         <div>
@@ -347,7 +463,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </div>
                     </td>
                     <td className="py-3 px-4 font-mono-num whitespace-nowrap">
-                      {p.points} б. · <span className="text-amber-300">{p.tokens} NT</span>
+                      <div>{p.points} б. · <span className="text-amber-300">{p.tokens} NT</span></div>
+                      <div className="text-sky-300 text-[11px]">
+                        {p.elo}/120 эло · Ур.{getNoomiFaceLevel(p.elo).level}
+                      </div>
                     </td>
                     <td className="py-3 px-4">
                       {p.role === 'super_admin' ? (
@@ -368,6 +487,85 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </select>
                       )}
                     </td>
+                    {isSuper && (
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            max={100000}
+                            value={tokenInputs[p.uid] ?? '100'}
+                            onChange={(e) =>
+                              setTokenInputs((prev) => ({ ...prev, [p.uid]: e.target.value }))
+                            }
+                            className="w-16 px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-xs font-mono-num text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const amt = Math.max(1, Math.floor(Number(tokenInputs[p.uid] ?? '100') || 0));
+                              await onAdjustTokens(p, amt);
+                              setStatusMsg(`Игроку ${p.nickname} выдано +${amt} NT!`);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 hover:bg-amber-500/30 font-semibold whitespace-nowrap"
+                          >
+                            +NT
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const amt = Math.max(1, Math.floor(Number(tokenInputs[p.uid] ?? '100') || 0));
+                              await onAdjustTokens(p, -amt);
+                              setStatusMsg(`У игрока ${p.nickname} снято -${amt} NT.`);
+                            }}
+                            className="px-2 py-1 rounded-lg border border-white/15 text-neutral-300 hover:text-white"
+                          >
+                            −
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                    {isSuper && (
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            max={120}
+                            value={eloInputs[p.uid] ?? String(Math.min(120, p.elo + 20))}
+                            onChange={(e) =>
+                              setEloInputs((prev) => ({ ...prev, [p.uid]: e.target.value }))
+                            }
+                            className="w-14 px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-xs font-mono-num text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const next = Math.max(
+                                0,
+                                Math.min(120, Math.floor(Number(eloInputs[p.uid] ?? p.elo + 20) || 0)),
+                              );
+                              await onAdjustElo(p, next);
+                              setStatusMsg(`Эло игрока ${p.nickname} установлено: ${next}/120.`);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 hover:bg-sky-500/30 font-semibold whitespace-nowrap"
+                          >
+                            ОК
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const next = Math.min(120, p.elo + 20);
+                              await onAdjustElo(p, next);
+                              setStatusMsg(`Игроку ${p.nickname} выдано +20 эло (${next}/120).`);
+                            }}
+                            className="px-2 py-1 rounded-lg border border-sky-400/30 text-sky-200 hover:bg-sky-500/20 whitespace-nowrap"
+                          >
+                            +20
+                          </button>
+                        </div>
+                      </td>
+                    )}
                     {isSuper && (
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
