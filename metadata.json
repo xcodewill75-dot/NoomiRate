@@ -1,0 +1,6 @@
+{
+  "name": "NoomiRate",
+  "description": "Тир-лист игроков NoomiClone, оценка трюков, дуэли с NoomiFace эло, магазин скинов за NoomiTokens, темы и общий чат.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

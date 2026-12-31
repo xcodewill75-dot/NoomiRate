@@ -1,0 +1,351 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Public player profile for the NoomiRate tier list and leaderboards (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customTag": { "type": "string", "maxLength": 24 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "points": { "type": "integer" },
+        "tokens": { "type": "integer" },
+        "hardestTrick": { "type": "string", "maxLength": 100 },
+        "elo": { "type": "integer" },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "junior_admin", "player"] },
+        "activeFrame": { "type": "string", "maxLength": 40 },
+        "activeSkin": { "type": "string", "maxLength": 40 },
+        "ownedFrames": { "type": "array" },
+        "ownedSkins": { "type": "array" },
+        "unlockedThemes": { "type": "array" },
+        "activeTheme": { "type": "string", "maxLength": 30 },
+        "wins": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "nickname",
+        "customTag",
+        "avatarUrl",
+        "points",
+        "tokens",
+        "hardestTrick",
+        "elo",
+        "role",
+        "activeFrame",
+        "activeSkin",
+        "ownedFrames",
+        "ownedSkins",
+        "unlockedThemes",
+        "activeTheme",
+        "wins",
+        "losses",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated PII storage for authenticated user email.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "TrickSubmission": {
+      "title": "TrickSubmission",
+      "description": "Player trick video or link submission awaiting admin or AI rating.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 40 },
+        "ownerAvatar": { "type": "string", "maxLength": 500 },
+        "trickName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "videoUrl": { "type": "string", "maxLength": 600 },
+        "videoSource": { "type": "string", "enum": ["url", "upload"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "pointsAwarded": { "type": "integer" },
+        "tokensAwarded": { "type": "integer" },
+        "reviewedByName": { "type": "string", "maxLength": 60 },
+        "reviewNote": { "type": "string", "maxLength": 400 },
+        "autoRatedByAi": { "type": "boolean" },
+        "aiConfidence": { "type": "number" },
+        "aiReason": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "ownerName",
+        "ownerAvatar",
+        "trickName",
+        "description",
+        "videoUrl",
+        "videoSource",
+        "status",
+        "pointsAwarded",
+        "tokensAwarded",
+        "reviewedByName",
+        "reviewNote",
+        "autoRatedByAi",
+        "aiConfidence",
+        "aiReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrickTemplate": {
+      "title": "TrickTemplate",
+      "description": "Admin-taught reference trick ratings used by AI auto-evaluation.",
+      "type": "object",
+      "properties": {
+        "trickName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "normalizedName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "points": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "trickName",
+        "normalizedName",
+        "points",
+        "notes",
+        "createdByUid",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Duel": {
+      "title": "Duel",
+      "description": "Player vs Player trick duel with admin-decided winner, points, and +20 NoomiFace Elo.",
+      "type": "object",
+      "properties": {
+        "challengerUid": { "type": "string", "maxLength": 128 },
+        "challengerName": { "type": "string", "maxLength": 40 },
+        "challengerAvatar": { "type": "string", "maxLength": 500 },
+        "opponentUid": { "type": "string", "maxLength": 128 },
+        "opponentName": { "type": "string", "maxLength": 40 },
+        "opponentAvatar": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "ready", "completed"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "challengerVideoUrl": { "type": "string", "maxLength": 600 },
+        "challengerVideoSource": { "type": "string", "enum": ["url", "upload"] },
+        "opponentVideoUrl": { "type": "string", "maxLength": 600 },
+        "opponentVideoSource": { "type": "string", "enum": ["url", "upload"] },
+        "winnerUid": { "type": "string", "maxLength": 128 },
+        "winnerName": { "type": "string", "maxLength": 40 },
+        "pointsAwarded": { "type": "integer" },
+        "eloAwarded": { "type": "integer" },
+        "resolvedByName": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "challengerUid",
+        "challengerName",
+        "challengerAvatar",
+        "opponentUid",
+        "opponentName",
+        "opponentAvatar",
+        "status",
+        "title",
+        "challengerVideoUrl",
+        "challengerVideoSource",
+        "opponentVideoUrl",
+        "opponentVideoSource",
+        "winnerUid",
+        "winnerName",
+        "pointsAwarded",
+        "eloAwarded",
+        "resolvedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KeyRequest": {
+      "title": "KeyRequest",
+      "description": "Player request to the Head Admin for a single-use AI rainbow theme key.",
+      "type": "object",
+      "properties": {
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "requesterName": { "type": "string", "maxLength": 40 },
+        "theme": { "type": "string", "enum": ["rainbow"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "issuedKey": { "type": "string", "maxLength": 64 },
+        "aiNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requesterUid",
+        "requesterName",
+        "theme",
+        "status",
+        "issuedKey",
+        "aiNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ThemeKey": {
+      "title": "ThemeKey",
+      "description": "Single-use AI-generated rainbow theme activation key.",
+      "type": "object",
+      "properties": {
+        "keyCode": { "type": "string", "maxLength": 64 },
+        "theme": { "type": "string", "enum": ["rainbow"] },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetName": { "type": "string", "maxLength": 40 },
+        "used": { "type": "boolean" },
+        "usedByUid": { "type": "string", "maxLength": 128 },
+        "aiNote": { "type": "string", "maxLength": 200 },
+      "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "keyCode",
+        "theme",
+        "targetUid",
+        "targetName",
+        "used",
+        "usedByUid",
+        "aiNote",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminMail": {
+      "title": "AdminMail",
+      "description": "Player feedback mail sent to admins.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "enum": ["add", "remove", "review", "other"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "replied", "closed"] },
+        "adminReply": { "type": "string", "maxLength": 1500 },
+        "repliedByName": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "category",
+        "subject",
+        "message",
+        "status",
+        "adminReply",
+        "repliedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Global messenger chat message with optional image or video media.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 40 },
+        "senderAvatar": { "type": "string", "maxLength": 500 },
+        "senderTag": { "type": "string", "maxLength": 24 },
+        "senderRole": { "type": "string", "enum": ["super_admin", "admin", "junior_admin", "player"] },
+        "senderFrame": { "type": "string", "maxLength": 40 },
+        "senderElo": { "type": "integer" },
+        "text": { "type": "string", "maxLength": 1000 },
+        "mediaUrl": { "type": "string", "maxLength": 600 },
+        "mediaKind": { "type": "string", "enum": ["none", "image", "video"] },
+        "replyToName": { "type": "string", "maxLength": 40 },
+        "replyToText": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "senderAvatar",
+        "senderTag",
+        "senderRole",
+        "senderFrame",
+        "senderElo",
+        "text",
+        "mediaUrl",
+        "mediaKind",
+        "replyToName",
+        "replyToText",
+        "createdAt"
+      ]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app push notifications for users and admins.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 300 },
+        "kind": { "type": "string", "enum": ["trick", "key", "duel", "gift", "mail", "ai"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "title", "body", "kind", "read", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/players/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Public tier-list profiles for NoomiRate players."
+    },
+    "/userPrivate/{uid}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private PII (email) isolated from public profiles."
+    },
+    "/tricks/{trickId}": {
+      "schema": { "$ref": "#/entities/TrickSubmission" },
+      "description": "Player trick submissions and ratings."
+    },
+    "/trickTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/TrickTemplate" },
+      "description": "Admin-taught reference tricks for AI auto-rating."
+    },
+    "/duels/{duelId}": {
+      "schema": { "$ref": "#/entities/Duel" },
+      "description": "Player trick battles and NoomiFace Elo outcomes."
+    },
+    "/keyRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/KeyRequest" },
+      "description": "Requests for single-use rainbow theme keys."
+    },
+    "/themeKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/ThemeKey" },
+      "description": "Issued single-use rainbow theme keys."
+    },
+    "/adminMail/{mailId}": {
+      "schema": { "$ref": "#/entities/AdminMail" },
+      "description": "Feedback mail sent from players to admins."
+    },
+    "/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Global real-time community chat messages."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Push-style notifications for admins and players."
+    }
+  }
+}

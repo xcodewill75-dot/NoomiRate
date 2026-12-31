@@ -1,0 +1,1432 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  addDoc,
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  Bell,
+  LogIn,
+  LogOut,
+  Mail,
+  Settings,
+  Shield,
+  X,
+} from 'lucide-react';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from './lib/firebase';
+import { triggerBrowserPush } from './lib/upload';
+import {
+  DEFAULT_AVATARS,
+  HEAD_ADMIN_EMAIL,
+  calculateNoomiTokens,
+  canManageDuelsAndMail,
+  canReviewTricks,
+  getDefaultFrameForPlayer,
+  normalizeTrickName,
+  type AdminMail,
+  type AppNotification,
+  type ChatMessage,
+  type Duel,
+  type FrameId,
+  type KeyRequest,
+  type PlayerProfile,
+  type SkinId,
+  type ThemeId,
+  type TrickSubmission,
+  type TrickTemplate,
+  type UserRole,
+} from './types/noomi';
+import { AvatarBox } from './components/AvatarBox';
+import { SnowOverlay } from './components/SnowOverlay';
+import { TierListView } from './components/TierListView';
+import { TricksView } from './components/TricksView';
+import { DuelsView } from './components/DuelsView';
+import { ShopView } from './components/ShopView';
+import { ChatView } from './components/ChatView';
+import { MailView } from './components/MailView';
+import { SettingsView } from './components/SettingsView';
+import { AdminView } from './components/AdminView';
+import { PlayerModal } from './components/PlayerModal';
+
+type NavView = 'tierlist' | 'tricks' | 'duels' | 'shop' | 'chat' | 'mail' | 'settings' | 'admin';
+
+const PRIMARY_NAV: Array<{ id: NavView; label: string }> = [
+  { id: 'tierlist', label: 'Тир-лист' },
+  { id: 'tricks', label: 'Трюки' },
+  { id: 'duels', label: 'Дуэли' },
+  { id: 'shop', label: 'Магазин' },
+  { id: 'chat', label: 'Чат' },
+];
+
+export default function App() {
+  const [fbUser, setFbUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<PlayerProfile | null>(null);
+
+  const [view, setView] = useState<NavView>('tierlist');
+  const [guestTheme, setGuestTheme] = useState<ThemeId>('crimson');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [toast, setToast] = useState<{ title: string; body: string } | null>(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [inspectedPlayer, setInspectedPlayer] = useState<PlayerProfile | null>(null);
+  const [duelOpponent, setDuelOpponent] = useState<PlayerProfile | null>(null);
+
+  // Public Firestore collections
+  const [players, setPlayers] = useState<PlayerProfile[]>([]);
+  const [tricks, setTricks] = useState<TrickSubmission[]>([]);
+  const [templates, setTemplates] = useState<TrickTemplate[]>([]);
+  const [duels, setDuels] = useState<Duel[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+
+  // Auth-gated Firestore collections
+  const [keyRequests, setKeyRequests] = useState<KeyRequest[]>([]);
+  const [mails, setMails] = useState<AdminMail[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+
+  const seenNotifIds = useRef<Set<string>>(new Set());
+  const initialNotifLoad = useRef(true);
+
+  const showToast = useCallback((title: string, body: string) => {
+    setToast({ title, body });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.title === title && prev?.body === body ? null : prev));
+    }, 5000);
+  }, []);
+
+  // Resolve active theme
+  const activeTheme: ThemeId = useMemo(() => {
+    if (currentUser) return currentUser.activeTheme || 'crimson';
+    return guestTheme;
+  }, [currentUser, guestTheme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', activeTheme);
+  }, [activeTheme]);
+
+  // Listen to Firebase Auth state and ensure player document exists
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFbUser(user);
+      if (!user) {
+        setCurrentUser(null);
+        setKeyRequests([]);
+        setMails([]);
+        setNotifications([]);
+        initialNotifLoad.current = true;
+        seenNotifIds.current.clear();
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const isHead =
+          Boolean(user.emailVerified) &&
+          (user.email || '').toLowerCase() === HEAD_ADMIN_EMAIL.toLowerCase();
+
+        // Save isolated private email
+        if (user.email) {
+          await setDoc(
+            doc(db, 'userPrivate', user.uid),
+            {
+              uid: user.uid,
+              email: user.email,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        }
+
+        const pRef = doc(db, 'players', user.uid);
+        const snap = await getDoc(pRef);
+        if (!snap.exists()) {
+          const initialNickname = (user.displayName || user.email?.split('@')[0] || 'Игрок').slice(0, 40);
+          const newProfile = {
+            uid: user.uid,
+            nickname: initialNickname,
+            customTag: isHead ? 'Создатель' : '',
+            avatarUrl: user.photoURL || DEFAULT_AVATARS[0],
+            points: 0,
+            tokens: 0,
+            hardestTrick: '',
+            elo: 0,
+            role: (isHead ? 'super_admin' : 'player') as UserRole,
+            activeFrame: (isHead ? 'super_rainbow' : 'none') as FrameId,
+            activeSkin: 'default' as SkinId,
+            ownedFrames: isHead ? ['super_rainbow', 'icicles', 'ice'] : [],
+            ownedSkins: ['default'],
+            unlockedThemes: isHead
+              ? ['crimson', 'emerald', 'amber', 'violet', 'cobalt', 'slate', 'noomifroz', 'rainbow']
+              : ['crimson', 'emerald', 'amber', 'violet', 'cobalt', 'slate', 'noomifroz'],
+            activeTheme: 'crimson' as ThemeId,
+            wins: 0,
+            losses: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          await setDoc(pRef, newProfile);
+        } else if (isHead && snap.data().role !== 'super_admin') {
+          await updateDoc(pRef, {
+            role: 'super_admin',
+            activeFrame: 'super_rainbow',
+            unlockedThemes: arrayUnion('rainbow'),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        console.error('Auth profile sync error:', err);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Public real-time listeners (work in both Guest & Google modes!)
+  useEffect(() => {
+    const qPlayers = query(collection(db, 'players'), limit(100));
+    const unsubPlayers = onSnapshot(
+      qPlayers,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as PlayerProfile);
+        setPlayers(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'players'),
+    );
+
+    const qTricks = query(collection(db, 'tricks'), orderBy('createdAt', 'desc'), limit(60));
+    const unsubTricks = onSnapshot(
+      qTricks,
+      (snap) => {
+        setTricks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrickSubmission, 'id'>) })));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'tricks'),
+    );
+
+    const qTpl = query(collection(db, 'trickTemplates'), limit(100));
+    const unsubTpl = onSnapshot(
+      qTpl,
+      (snap) => {
+        setTemplates(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrickTemplate, 'id'>) })));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'trickTemplates'),
+    );
+
+    const qDuels = query(collection(db, 'duels'), orderBy('createdAt', 'desc'), limit(50));
+    const unsubDuels = onSnapshot(
+      qDuels,
+      (snap) => {
+        setDuels(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Duel, 'id'>) })));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'duels'),
+    );
+
+    const qChat = query(collection(db, 'chatMessages'), orderBy('createdAt', 'desc'), limit(60));
+    const unsubChat = onSnapshot(
+      qChat,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }))
+          .reverse();
+        setChatMessages(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'chatMessages'),
+    );
+
+    return () => {
+      unsubPlayers();
+      unsubTricks();
+      unsubTpl();
+      unsubDuels();
+      unsubChat();
+    };
+  }, []);
+
+  // Keep currentUser synced from live players list
+  useEffect(() => {
+    if (!fbUser) {
+      setCurrentUser(null);
+      return;
+    }
+    const mine = players.find((p) => p.uid === fbUser.uid) || null;
+    setCurrentUser(mine);
+  }, [fbUser, players]);
+
+  // Authenticated-only real-time listeners (keys, mail, push notifications)
+  const myUid = currentUser?.uid || '';
+  const myRole = currentUser?.role || 'player';
+
+  useEffect(() => {
+    if (!authReady || !myUid) return;
+
+    const isSuper = myRole === 'super_admin';
+    const isFull = canManageDuelsAndMail(myRole);
+    const isStaff = canReviewTricks(myRole);
+
+    const qKeys = isSuper
+      ? query(collection(db, 'keyRequests'), orderBy('createdAt', 'desc'), limit(50))
+      : query(collection(db, 'keyRequests'), where('requesterUid', '==', myUid), limit(20));
+
+    const unsubKeys = onSnapshot(
+      qKeys,
+      (snap) => {
+        setKeyRequests(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KeyRequest, 'id'>) })));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'keyRequests'),
+    );
+
+    const qMail = isFull
+      ? query(collection(db, 'adminMail'), orderBy('createdAt', 'desc'), limit(60))
+      : query(collection(db, 'adminMail'), where('senderUid', '==', myUid), limit(30));
+
+    const unsubMail = onSnapshot(
+      qMail,
+      (snap) => {
+        setMails(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminMail, 'id'>) })));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'adminMail'),
+    );
+
+    const qNotif = isStaff
+      ? query(
+          collection(db, 'notifications'),
+          where('targetUid', 'in', [myUid, 'admins']),
+          limit(40),
+        )
+      : query(collection(db, 'notifications'), where('targetUid', '==', myUid), limit(30));
+
+    const unsubNotif = onSnapshot(
+      qNotif,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) }))
+          .sort((a, b) => {
+            const ta = (a.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+            const tb = (b.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+            return tb - ta;
+          });
+
+        if (initialNotifLoad.current) {
+          list.forEach((n) => seenNotifIds.current.add(n.id));
+          initialNotifLoad.current = false;
+        } else {
+          for (const n of list) {
+            if (!seenNotifIds.current.has(n.id) && !n.read) {
+              seenNotifIds.current.add(n.id);
+              showToast(n.title, n.body);
+              triggerBrowserPush(n.title, n.body);
+            }
+          }
+        }
+        setNotifications(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'notifications'),
+    );
+
+    return () => {
+      unsubKeys();
+      unsubMail();
+      unsubNotif();
+    };
+  }, [authReady, myUid, myRole, showToast]);
+
+  // Auth Actions
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Добро пожаловать!', 'Вы вошли через Google — весь прогресс сохраняется.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Не удалось войти через Google.';
+      showToast('Ошибка входа', msg);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setView('tierlist');
+    showToast('Вы вышли', 'Сейчас вы в гостевом режиме (изменения не сохраняются).');
+  };
+
+  // Notification helper
+  const pushNotification = async (
+    targetUid: string,
+    title: string,
+    body: string,
+    kind: AppNotification['kind'],
+  ) => {
+    try {
+      await addDoc(collection(db, 'notifications'), {
+        targetUid,
+        title: title.slice(0, 120),
+        body: body.slice(0, 300),
+        kind,
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'notifications');
+    }
+  };
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+  const staffPendingCount = currentUser && canReviewTricks(currentUser.role)
+    ? tricks.filter((t) => t.status === 'pending').length +
+      (currentUser.role === 'super_admin' ? keyRequests.filter((k) => k.status === 'pending').length : 0)
+    : 0;
+
+  // Handlers
+  const handleSubmitTrick = async (payload: {
+    trickName: string;
+    description: string;
+    videoUrl: string;
+    videoSource: 'url' | 'upload';
+  }): Promise<{ autoRated: boolean; message: string }> => {
+    if (!currentUser) throw new Error('Войдите через Google.');
+
+    // Ask Gemini AI to inspect the video & compare against admin-taught templates
+    let aiData: {
+      matched: boolean;
+      points: number | null;
+      videoVerified: boolean;
+      confidence: number;
+      reason: string;
+    } = {
+      matched: false,
+      points: null,
+      videoVerified: false,
+      confidence: 0,
+      reason: '',
+    };
+
+    try {
+      const resp = await fetch('/api/ai/evaluate-trick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          trickName: payload.trickName,
+          description: payload.description,
+          videoUrl: payload.videoUrl,
+          videoSource: payload.videoSource,
+          templates: templates.map((t) => ({
+            id: t.id,
+            trickName: t.trickName,
+            points: t.points,
+            notes: t.notes,
+          })),
+        }),
+      });
+      if (resp.ok) {
+        aiData = await resp.json();
+      }
+    } catch {
+      // Proceed to manual admin review on network/AI issue
+    }
+
+    const autoApprove = Boolean(
+      aiData.matched && aiData.videoVerified && typeof aiData.points === 'number' && aiData.points <= 1000,
+    );
+    const pointsToAward = autoApprove ? Math.max(0, Math.floor(aiData.points || 0)) : 0;
+    const tokensToAward = autoApprove ? calculateNoomiTokens(pointsToAward) : 0;
+
+    try {
+      await addDoc(collection(db, 'tricks'), {
+        ownerUid: currentUser.uid,
+        ownerName: currentUser.nickname,
+        ownerAvatar: currentUser.avatarUrl,
+        trickName: payload.trickName,
+        description: payload.description,
+        videoUrl: payload.videoUrl,
+        videoSource: payload.videoSource,
+        status: autoApprove ? 'approved' : 'pending',
+        pointsAwarded: pointsToAward,
+        tokensAwarded: tokensToAward,
+        reviewedByName: autoApprove ? 'ИИ-судья NoomiRate' : '',
+        reviewNote: '',
+        autoRatedByAi: autoApprove,
+        aiConfidence: aiData.confidence || 0,
+        aiReason: aiData.reason || '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (autoApprove) {
+        await updateDoc(doc(db, 'players', currentUser.uid), {
+          points: currentUser.points + pointsToAward,
+          tokens: currentUser.tokens + tokensToAward,
+          hardestTrick: currentUser.hardestTrick || payload.trickName,
+          updatedAt: serverTimestamp(),
+        });
+        await pushNotification(
+          'admins',
+          `ИИ оценил трюк: ${payload.trickName}`,
+          `${currentUser.nickname} автоматически получил ${pointsToAward} б. (+${tokensToAward} NT)`,
+          'ai',
+        );
+        return {
+          autoRated: true,
+          message: `ИИ проверил видео и моментально оценил «${payload.trickName}» на ${pointsToAward} баллов (+${tokensToAward} NT)!`,
+        };
+      }
+
+      await pushNotification(
+        'admins',
+        `Новый трюк: ${payload.trickName}`,
+        `${currentUser.nickname} отправил видео на проверку.`,
+        'trick',
+      );
+      return {
+        autoRated: false,
+        message: aiData.reason
+          ? `Отправлено админу! ${aiData.reason}`
+          : 'Трюк отправлен главному админу на проверку. Уведомление доставлено!',
+      };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'tricks');
+    }
+  };
+
+  const handleApproveTrick = async (
+    trick: TrickSubmission,
+    points: number,
+    note: string,
+    saveTemplate: boolean,
+  ) => {
+    if (!currentUser) return;
+    const tokens = calculateNoomiTokens(points);
+    const targetPlayer = players.find((p) => p.uid === trick.ownerUid);
+
+    try {
+      await updateDoc(doc(db, 'tricks', trick.id), {
+        status: 'approved',
+        pointsAwarded: points,
+        tokensAwarded: tokens,
+        reviewedByName: currentUser.nickname,
+        reviewNote: note.slice(0, 400),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (targetPlayer) {
+        await updateDoc(doc(db, 'players', targetPlayer.uid), {
+          points: targetPlayer.points + points,
+          tokens: targetPlayer.tokens + tokens,
+          hardestTrick: targetPlayer.hardestTrick || trick.trickName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (saveTemplate) {
+        const norm = normalizeTrickName(trick.trickName);
+        const existingTpl = templates.find((t) => t.normalizedName === norm);
+        if (existingTpl) {
+          await updateDoc(doc(db, 'trickTemplates', existingTpl.id), {
+            trickName: trick.trickName,
+            normalizedName: norm,
+            points,
+            notes: note.slice(0, 400),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await addDoc(collection(db, 'trickTemplates'), {
+            trickName: trick.trickName,
+            normalizedName: norm,
+            points,
+            notes: note.slice(0, 400),
+            createdByUid: currentUser.uid,
+            createdByName: currentUser.nickname,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      await pushNotification(
+        trick.ownerUid,
+        `Трюк оценён: ${trick.trickName}`,
+        `${currentUser.nickname} начислил +${points} баллов и +${tokens} NoomiTokens!`,
+        'trick',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'tricks');
+    }
+  };
+
+  const handleRejectTrick = async (trick: TrickSubmission, note: string) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'tricks', trick.id), {
+        status: 'rejected',
+        pointsAwarded: 0,
+        tokensAwarded: 0,
+        reviewedByName: currentUser.nickname,
+        reviewNote: note.slice(0, 400),
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        trick.ownerUid,
+        `Трюк отклонён: ${trick.trickName}`,
+        note || 'Администратор отклонил заявку.',
+        'trick',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'tricks');
+    }
+  };
+
+  const handleCreateDuel = async (opponent: PlayerProfile, title: string) => {
+    if (!currentUser) return;
+    try {
+      await addDoc(collection(db, 'duels'), {
+        challengerUid: currentUser.uid,
+        challengerName: currentUser.nickname,
+        challengerAvatar: currentUser.avatarUrl,
+        opponentUid: opponent.uid,
+        opponentName: opponent.nickname,
+        opponentAvatar: opponent.avatarUrl,
+        status: 'pending',
+        title,
+        challengerVideoUrl: '',
+        challengerVideoSource: 'url',
+        opponentVideoUrl: '',
+        opponentVideoSource: 'url',
+        winnerUid: '',
+        winnerName: '',
+        pointsAwarded: 0,
+        eloAwarded: 0,
+        resolvedByName: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        opponent.uid,
+        'Вызов на дуэль!',
+        `${currentUser.nickname} вызывает вас на батл: «${title}».`,
+        'duel',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'duels');
+    }
+  };
+
+  const handleRespondDuel = async (duel: Duel, accept: boolean) => {
+    try {
+      await updateDoc(doc(db, 'duels', duel.id), {
+        status: accept ? 'accepted' : 'declined',
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        duel.challengerUid,
+        accept ? 'Дуэль принята!' : 'Дуэль отклонена',
+        `${duel.opponentName} ${accept ? 'принял вызов — загружайте видео!' : 'отклонил вызов.'}`,
+        'duel',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'duels');
+    }
+  };
+
+  const handleSubmitDuelVideo = async (duel: Duel, videoUrl: string, source: 'url' | 'upload') => {
+    if (!currentUser) return;
+    const isChallenger = currentUser.uid === duel.challengerUid;
+    const otherVideoReady = isChallenger ? Boolean(duel.opponentVideoUrl) : Boolean(duel.challengerVideoUrl);
+
+    try {
+      await updateDoc(
+        doc(db, 'duels', duel.id),
+        isChallenger
+          ? {
+              challengerVideoUrl: videoUrl,
+              challengerVideoSource: source,
+              status: otherVideoReady ? 'ready' : 'accepted',
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              opponentVideoUrl: videoUrl,
+              opponentVideoSource: source,
+              status: otherVideoReady ? 'ready' : 'accepted',
+              updatedAt: serverTimestamp(),
+            },
+      );
+      if (otherVideoReady) {
+        await pushNotification(
+          'admins',
+          'Дуэль готова к судейству',
+          `${duel.challengerName} vs ${duel.opponentName} загрузили оба видео.`,
+          'duel',
+        );
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'duels');
+    }
+  };
+
+  const handleResolveDuel = async (duel: Duel, winnerUid: string, pointsAwarded: number) => {
+    if (!currentUser) return;
+    const winner = players.find((p) => p.uid === winnerUid);
+    const loserUid = winnerUid === duel.challengerUid ? duel.opponentUid : duel.challengerUid;
+    const loser = players.find((p) => p.uid === loserUid);
+    if (!winner) return;
+
+    const eloGain = 20;
+    const nextElo = Math.min(120, winner.elo + eloGain);
+    const tokensGain = calculateNoomiTokens(pointsAwarded);
+
+    try {
+      await updateDoc(doc(db, 'duels', duel.id), {
+        status: 'completed',
+        winnerUid: winner.uid,
+        winnerName: winner.nickname,
+        pointsAwarded,
+        eloAwarded: eloGain,
+        resolvedByName: currentUser.nickname,
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'players', winner.uid), {
+        points: winner.points + pointsAwarded,
+        tokens: winner.tokens + tokensGain,
+        elo: nextElo,
+        wins: winner.wins + 1,
+        updatedAt: serverTimestamp(),
+      });
+      if (loser) {
+        await updateDoc(doc(db, 'players', loser.uid), {
+          losses: loser.losses + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await pushNotification(
+        winner.uid,
+        'Победа в дуэли!',
+        `Вы победили! +${pointsAwarded} б., +${tokensGain} NT и +${eloGain} эло (всего ${nextElo}).`,
+        'duel',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'duels');
+    }
+  };
+
+  const handleBuyFrame = async (frameId: FrameId, price: number) => {
+    if (!currentUser) return;
+    if (currentUser.tokens < price) throw new Error('Недостаточно NoomiTokens.');
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        tokens: currentUser.tokens - price,
+        ownedFrames: Array.from(new Set([...currentUser.ownedFrames, frameId])),
+        activeFrame: frameId,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleEquipFrame = async (frameId: FrameId) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        activeFrame: frameId,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleBuySkin = async (skinId: SkinId, price: number) => {
+    if (!currentUser) return;
+    if (currentUser.tokens < price) throw new Error('Недостаточно NoomiTokens.');
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        tokens: currentUser.tokens - price,
+        ownedSkins: Array.from(new Set([...currentUser.ownedSkins, skinId])),
+        activeSkin: skinId,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleEquipSkin = async (skinId: SkinId) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        activeSkin: skinId,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleChangeTheme = async (theme: ThemeId) => {
+    if (!currentUser) {
+      if (theme === 'rainbow') {
+        showToast('Нужен аккаунт', 'Войдите через Google и попросите одноразовый ключ у главного админа.');
+        return;
+      }
+      setGuestTheme(theme);
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        activeTheme: theme,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleSaveProfile = async (payload: { nickname: string; customTag: string; avatarUrl: string }) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        nickname: payload.nickname,
+        customTag: payload.customTag,
+        avatarUrl: payload.avatarUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleRequestRainbowKey = async () => {
+    if (!currentUser) return;
+    try {
+      await addDoc(collection(db, 'keyRequests'), {
+        requesterUid: currentUser.uid,
+        requesterName: currentUser.nickname,
+        theme: 'rainbow',
+        status: 'pending',
+        issuedKey: '',
+        aiNote: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        'admins',
+        'Запрос на радужный ключ',
+        `${currentUser.nickname} просит одноразовый ключ к радужной теме.`,
+        'key',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'keyRequests');
+    }
+  };
+
+  const handleApproveKeyRequest = async (req: KeyRequest): Promise<string> => {
+    if (!currentUser) throw new Error('Нет доступа.');
+    const existingKeys = keyRequests.map((k) => k.issuedKey).filter(Boolean);
+
+    const resp = await fetch('/api/ai/generate-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requesterName: req.requesterName,
+        theme: 'rainbow',
+        existingKeys,
+      }),
+    });
+    const data = (await resp.json()) as { key?: string; note?: string; error?: string };
+    if (!resp.ok || !data.key) {
+      throw new Error(data.error || 'Не удалось сгенерировать ключ.');
+    }
+
+    try {
+      await addDoc(collection(db, 'themeKeys'), {
+        keyCode: data.key,
+        theme: 'rainbow',
+        targetUid: req.requesterUid,
+        targetName: req.requesterName,
+        used: false,
+        usedByUid: '',
+        aiNote: (data.note || '').slice(0, 200),
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'keyRequests', req.id), {
+        status: 'approved',
+        issuedKey: data.key,
+        aiNote: (data.note || '').slice(0, 200),
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        req.requesterUid,
+        'Вам выдан радужный ключ!',
+        `Ваш одноразовый ключ: ${data.key}. Активируйте его в Настройках.`,
+        'key',
+      );
+      return data.key;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'themeKeys');
+    }
+  };
+
+  const handleRejectKeyRequest = async (req: KeyRequest) => {
+    try {
+      await updateDoc(doc(db, 'keyRequests', req.id), {
+        status: 'rejected',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'keyRequests');
+    }
+  };
+
+  const handleActivateRainbowKey = async (keyCode: string) => {
+    if (!currentUser) return;
+    try {
+      const q = query(
+        collection(db, 'themeKeys'),
+        where('targetUid', '==', currentUser.uid),
+        limit(20),
+      );
+      const snap = await getDocs(q);
+      const match = snap.docs.find((d) => {
+        const data = d.data();
+        return String(data.keyCode || '').toUpperCase() === keyCode.toUpperCase();
+      });
+      if (!match) {
+        throw new Error('Ключ не найден или не предназначен для вашего аккаунта.');
+      }
+      if (match.data().used === true) {
+        throw new Error('Этот одноразовый ключ уже был использован.');
+      }
+
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'themeKeys', match.id), {
+        used: true,
+        usedByUid: currentUser.uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'players', currentUser.uid), {
+        unlockedThemes: Array.from(new Set([...currentUser.unlockedThemes, 'rainbow'])),
+        activeTheme: 'rainbow',
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (err) {
+      if (err instanceof Error && (err.message.includes('Ключ') || err.message.includes('использован'))) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.UPDATE, 'themeKeys');
+    }
+  };
+
+  const handleChangeRole = async (target: PlayerProfile, newRole: UserRole) => {
+    try {
+      const nextFrame: FrameId =
+        newRole === 'super_admin'
+          ? 'super_rainbow'
+          : newRole === 'admin'
+            ? 'admin_red_glow'
+            : newRole === 'junior_admin'
+              ? 'junior_red'
+              : target.activeFrame;
+
+      await updateDoc(
+        doc(db, 'players', target.uid),
+        currentUser?.role === 'super_admin'
+          ? { role: newRole, activeFrame: nextFrame, updatedAt: serverTimestamp() }
+          : { role: newRole, updatedAt: serverTimestamp() },
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleGiftFrame = async (target: PlayerProfile, frameId: FrameId) => {
+    try {
+      await updateDoc(doc(db, 'players', target.uid), {
+        ownedFrames: Array.from(new Set([...target.ownedFrames, frameId])),
+        activeFrame: frameId,
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        target.uid,
+        'Подарок от главного админа!',
+        `Вам подарили новую рамку профиля! Проверьте магазин или свой профиль.`,
+        'gift',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleSaveTemplate = async (trickName: string, points: number, notes: string) => {
+    if (!currentUser) return;
+    try {
+      await addDoc(collection(db, 'trickTemplates'), {
+        trickName,
+        normalizedName: normalizeTrickName(trickName),
+        points,
+        notes,
+        createdByUid: currentUser.uid,
+        createdByName: currentUser.nickname,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'trickTemplates');
+    }
+  };
+
+  const handleDeleteTemplate = async (templateId: string) => {
+    try {
+      await deleteDoc(doc(db, 'trickTemplates', templateId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'trickTemplates');
+    }
+  };
+
+  const handleSendMail = async (payload: {
+    category: AdminMail['category'];
+    subject: string;
+    message: string;
+  }) => {
+    if (!currentUser) return;
+    try {
+      await addDoc(collection(db, 'adminMail'), {
+        senderUid: currentUser.uid,
+        senderName: currentUser.nickname,
+        category: payload.category,
+        subject: payload.subject,
+        message: payload.message,
+        status: 'open',
+        adminReply: '',
+        repliedByName: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        'admins',
+        `Письмо от ${currentUser.nickname}`,
+        payload.subject,
+        'mail',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'adminMail');
+    }
+  };
+
+  const handleReplyMail = async (mail: AdminMail, reply: string) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'adminMail', mail.id), {
+        status: 'replied',
+        adminReply: reply.slice(0, 1500),
+        repliedByName: currentUser.nickname,
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        mail.senderUid,
+        `Ответ на письмо: ${mail.subject}`,
+        reply.slice(0, 180),
+        'mail',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'adminMail');
+    }
+  };
+
+  const handleSendChatMessage = async (payload: {
+    text: string;
+    mediaUrl: string;
+    mediaKind: 'none' | 'image' | 'video';
+    replyToName: string;
+    replyToText: string;
+  }) => {
+    if (!currentUser) return;
+    try {
+      await addDoc(collection(db, 'chatMessages'), {
+        senderUid: currentUser.uid,
+        senderName: currentUser.nickname,
+        senderAvatar: currentUser.avatarUrl,
+        senderTag: currentUser.customTag,
+        senderRole: currentUser.role,
+        senderFrame: getDefaultFrameForPlayer(currentUser),
+        senderElo: currentUser.elo,
+        text: payload.text,
+        mediaUrl: payload.mediaUrl,
+        mediaKind: payload.mediaKind,
+        replyToName: payload.replyToName,
+        replyToText: payload.replyToText,
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'chatMessages');
+    }
+  };
+
+  const handleDeleteChatMessage = async (msgId: string) => {
+    try {
+      await deleteDoc(doc(db, 'chatMessages', msgId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'chatMessages');
+    }
+  };
+
+  const markAllNotificationsRead = async () => {
+    const unread = notifications.filter((n) => !n.read);
+    await Promise.all(
+      unread.map((n) =>
+        updateDoc(doc(db, 'notifications', n.id), { read: true }).catch(() => undefined),
+      ),
+    );
+  };
+
+  return (
+    <div className="min-h-screen relative bg-[var(--nr-bg)] text-[var(--nr-text)]">
+      {/* Ambient red/theme glow backdrop */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 nr-ambient-glow" />
+
+      {/* Falling Snow when special NoomiFroz theme is active */}
+      <SnowOverlay active={activeTheme === 'noomifroz'} />
+
+      {/* Clean 3-Zone Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[var(--nr-bg)]/90 backdrop-blur-md">
+        <div className="max-w-[1280px] mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-6">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => setView('tierlist')}
+            className="text-xl font-display font-extrabold tracking-tight whitespace-nowrap shrink-0"
+          >
+            {activeTheme === 'rainbow' ? (
+              <span className="nr-rainbow-text">NoomiRate</span>
+            ) : (
+              <span>
+                Noomi<span className="text-[var(--nr-accent-bright)]">Rate</span>
+              </span>
+            )}
+          </button>
+
+          {/* Zone 2: 5 clean single-line navigation links */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+            {PRIMARY_NAV.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setView(item.id)}
+                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                  view === item.id
+                    ? 'text-white border-[var(--nr-accent-bright)]'
+                    : 'text-neutral-400 border-transparent hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Zone 3: Primary Account Action */}
+          <div className="flex items-center gap-3 shrink-0">
+            {currentUser ? (
+              <button
+                type="button"
+                onClick={() => setView('settings')}
+                className="flex items-center gap-2.5 px-2 py-1 rounded-lg hover:bg-white/5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <AvatarBox
+                  src={currentUser.avatarUrl}
+                  alt={currentUser.nickname}
+                  frame={getDefaultFrameForPlayer(currentUser)}
+                  size="xs"
+                />
+                <span className="text-xs font-semibold text-white max-w-[120px] truncate hidden sm:inline">
+                  {currentUser.nickname}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleGoogleSignIn}
+                className="nr-btn-primary px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                Войти через Google
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Workspace Secondary Utility Strip (Mail, Settings/Themes, Admin, Notifications, Sign out) */}
+      <div className="max-w-[1280px] mx-auto px-4 md:px-6 pt-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {/* Mobile primary nav */}
+          <div className="flex md:hidden items-center gap-1 overflow-x-auto pb-1">
+            {PRIMARY_NAV.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setView(item.id)}
+                className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap ${
+                  view === item.id ? 'bg-[var(--nr-accent)] text-white' : 'bg-white/5 text-neutral-300'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          {!currentUser && (
+            <span className="text-neutral-400">
+              Гостевой режим · изменения не сохраняются без входа через Google
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 ml-auto">
+          <button
+            type="button"
+            onClick={() => setView('mail')}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+              view === 'mail'
+                ? 'border-[var(--nr-accent-bright)] bg-[var(--nr-accent-soft)] text-white'
+                : 'border-white/10 bg-[var(--nr-surface)] text-neutral-300 hover:text-white'
+            }`}
+          >
+            <Mail className="w-3.5 h-3.5" />
+            Почта админу
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setView('settings')}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+              view === 'settings'
+                ? 'border-[var(--nr-accent-bright)] bg-[var(--nr-accent-soft)] text-white'
+                : 'border-white/10 bg-[var(--nr-surface)] text-neutral-300 hover:text-white'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            Настройки и темы
+          </button>
+
+          {currentUser && canReviewTricks(currentUser.role) && (
+            <button
+              type="button"
+              onClick={() => setView('admin')}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap ${
+                view === 'admin'
+                  ? 'border-[var(--nr-accent-bright)] bg-[var(--nr-accent)] text-white'
+                  : 'border-[var(--nr-border)] bg-[var(--nr-accent-soft)] text-white'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              Админ{staffPendingCount > 0 ? ` (${staffPendingCount})` : ''}
+            </button>
+          )}
+
+          {currentUser && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen((prev) => !prev);
+                  if (!notifOpen && unreadCount > 0) void markAllNotificationsRead();
+                }}
+                aria-label="Уведомления"
+                className="p-2 rounded-lg border border-white/10 bg-[var(--nr-surface)] text-neutral-300 hover:text-white relative"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-[10px] font-bold text-white flex items-center justify-center">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 max-h-80 overflow-y-auto nr-panel-glow rounded-xl p-3 z-50 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold pb-2 border-b border-white/10">
+                    <span>Уведомления</span>
+                    <button type="button" onClick={() => setNotifOpen(false)} className="text-neutral-400 hover:text-white">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {notifications.length === 0 ? (
+                    <div className="text-xs text-neutral-400 py-4 text-center">Пока пусто</div>
+                  ) : (
+                    notifications.slice(0, 15).map((n) => (
+                      <div key={n.id} className="rounded-lg bg-black/40 border border-white/10 p-2.5 text-xs space-y-0.5">
+                        <div className="font-semibold text-white">{n.title}</div>
+                        <div className="text-neutral-300">{n.body}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {currentUser && (
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title="Выйти"
+              className="p-2 rounded-lg border border-white/10 bg-[var(--nr-surface)] text-neutral-400 hover:text-white"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <main className="max-w-[1280px] mx-auto px-4 md:px-6 py-6 md:py-8 relative z-10">
+        {view === 'tierlist' && (
+          <TierListView
+            players={players}
+            currentUser={currentUser}
+            activeTheme={activeTheme}
+            onChallengePlayer={(op) => {
+              setDuelOpponent(op);
+              setView('duels');
+            }}
+            onOpenSubmitTrick={() => setView('tricks')}
+            onInspectPlayer={(p) => setInspectedPlayer(p)}
+            onSignInPrompt={handleGoogleSignIn}
+          />
+        )}
+
+        {view === 'tricks' && (
+          <TricksView
+            currentUser={currentUser}
+            tricks={tricks}
+            templates={templates}
+            onSubmitTrick={handleSubmitTrick}
+            onSignInPrompt={handleGoogleSignIn}
+          />
+        )}
+
+        {view === 'duels' && (
+          <DuelsView
+            currentUser={currentUser}
+            players={players}
+            duels={duels}
+            preselectedOpponent={duelOpponent}
+            onClearPreselected={() => setDuelOpponent(null)}
+            onCreateDuel={handleCreateDuel}
+            onRespondDuel={handleRespondDuel}
+            onSubmitDuelVideo={handleSubmitDuelVideo}
+            onResolveDuel={handleResolveDuel}
+            onSignInPrompt={handleGoogleSignIn}
+          />
+        )}
+
+        {view === 'shop' && (
+          <ShopView
+            currentUser={currentUser}
+            onBuyFrame={handleBuyFrame}
+            onEquipFrame={handleEquipFrame}
+            onBuySkin={handleBuySkin}
+            onEquipSkin={handleEquipSkin}
+            onSignInPrompt={handleGoogleSignIn}
+          />
+        )}
+
+        {view === 'chat' && (
+          <ChatView
+            currentUser={currentUser}
+            messages={chatMessages}
+            onSendMessage={handleSendChatMessage}
+            onDeleteMessage={handleDeleteChatMessage}
+            onSignInPrompt={handleGoogleSignIn}
+          />
+        )}
+
+        {view === 'mail' && (
+          <MailView
+            currentUser={currentUser}
+            myMails={mails.filter((m) => currentUser && m.senderUid === currentUser.uid)}
+            onSendMail={handleSendMail}
+            onSignInPrompt={handleGoogleSignIn}
+          />
+        )}
+
+        {view === 'settings' && (
+          <SettingsView
+            currentUser={currentUser}
+            activeTheme={activeTheme}
+            myKeyRequests={keyRequests.filter((k) => currentUser && k.requesterUid === currentUser.uid)}
+            onChangeTheme={handleChangeTheme}
+            onSaveProfile={handleSaveProfile}
+            onRequestRainbowKey={handleRequestRainbowKey}
+            onActivateRainbowKey={handleActivateRainbowKey}
+            onSignInPrompt={handleGoogleSignIn}
+          />
+        )}
+
+        {view === 'admin' && currentUser && canReviewTricks(currentUser.role) && (
+          <AdminView
+            currentUser={currentUser}
+            players={players}
+            tricks={tricks}
+            templates={templates}
+            keyRequests={keyRequests}
+            mails={mails}
+            onApproveTrick={handleApproveTrick}
+            onRejectTrick={handleRejectTrick}
+            onChangeRole={handleChangeRole}
+            onGiftFrame={handleGiftFrame}
+            onSaveTemplate={handleSaveTemplate}
+            onDeleteTemplate={handleDeleteTemplate}
+            onApproveKeyRequest={handleApproveKeyRequest}
+            onRejectKeyRequest={handleRejectKeyRequest}
+            onReplyMail={handleReplyMail}
+          />
+        )}
+      </main>
+
+      {/* Quiet Footer */}
+      <footer className="max-w-[1280px] mx-auto px-4 md:px-6 py-8 border-t border-white/10 text-xs text-neutral-500 flex flex-wrap items-center justify-between gap-2">
+        <span>NoomiRate · Платформа рейтинга NoomiClone</span>
+        <span>NoomiTokens · NoomiFace Elo · NoomiFroz</span>
+      </footer>
+
+      {/* Player Inspection Modal */}
+      <PlayerModal
+        player={inspectedPlayer}
+        currentUser={currentUser}
+        onClose={() => setInspectedPlayer(null)}
+        onChallenge={(p) => {
+          setDuelOpponent(p);
+          setView('duels');
+        }}
+        onGiftFrame={handleGiftFrame}
+      />
+
+      {/* Push Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 max-w-sm nr-panel-glow rounded-xl p-4 space-y-1 shadow-2xl">
+          <div className="flex items-start justify-between gap-3">
+            <div className="text-sm font-semibold text-white">{toast.title}</div>
+            <button type="button" onClick={() => setToast(null)} className="text-neutral-400 hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-neutral-300">{toast.body}</p>
+        </div>
+      )}
+    </div>
+  );
+}

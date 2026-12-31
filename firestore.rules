@@ -1,0 +1,654 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===== Helpers =====
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isHeadAdmin() {
+      return isVerified() && request.auth.token.email == 'xcodewill75@gmail.com';
+    }
+
+    function myPlayerExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/players/$(request.auth.uid));
+    }
+
+    function myRole() {
+      return myPlayerExists()
+        ? get(/databases/$(database)/documents/players/$(request.auth.uid)).data.role
+        : 'player';
+    }
+
+    function isSuperAdmin() {
+      return isHeadAdmin() || (isVerified() && myRole() == 'super_admin');
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (isVerified() && myRole() == 'admin');
+    }
+
+    function isJuniorOrHigher() {
+      return isAdmin() || (isVerified() && myRole() == 'junior_admin');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidRole(role) {
+      return role in ['super_admin', 'admin', 'junior_admin', 'player'];
+    }
+
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+        'uid', 'nickname', 'customTag', 'avatarUrl', 'points', 'tokens',
+        'hardestTrick', 'elo', 'role', 'activeFrame', 'activeSkin',
+        'ownedFrames', 'ownedSkins', 'unlockedThemes', 'activeTheme',
+        'wins', 'losses', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'nickname', 'customTag', 'avatarUrl', 'points', 'tokens',
+        'hardestTrick', 'elo', 'role', 'activeFrame', 'activeSkin',
+        'ownedFrames', 'ownedSkins', 'unlockedThemes', 'activeTheme',
+        'wins', 'losses', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      isStr(data.nickname, 1, 40) &&
+      isStr(data.customTag, 0, 24) &&
+      isStr(data.avatarUrl, 0, 500) &&
+      data.points is int && data.points >= 0 && data.points <= 1000000 &&
+      data.tokens is int && data.tokens >= 0 && data.tokens <= 1000000 &&
+      isStr(data.hardestTrick, 0, 100) &&
+      data.elo is int && data.elo >= 0 && data.elo <= 120 &&
+      isValidRole(data.role) &&
+      isStr(data.activeFrame, 0, 40) &&
+      isStr(data.activeSkin, 0, 40) &&
+      isBoundedList(data.ownedFrames, 50) &&
+      isBoundedList(data.ownedSkins, 50) &&
+      isBoundedList(data.unlockedThemes, 30) &&
+      isStr(data.activeTheme, 1, 30) &&
+      data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+      data.losses is int && data.losses >= 0 && data.losses <= 100000;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+      isValidId(data.uid) &&
+      isStr(data.email, 3, 160);
+    }
+
+    function isValidTrick(data) {
+      return data.keys().hasAll([
+        'ownerUid', 'ownerName', 'ownerAvatar', 'trickName', 'description',
+        'videoUrl', 'videoSource', 'status', 'pointsAwarded', 'tokensAwarded',
+        'reviewedByName', 'reviewNote', 'autoRatedByAi', 'aiConfidence',
+        'aiReason', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid', 'ownerName', 'ownerAvatar', 'trickName', 'description',
+        'videoUrl', 'videoSource', 'status', 'pointsAwarded', 'tokensAwarded',
+        'reviewedByName', 'reviewNote', 'autoRatedByAi', 'aiConfidence',
+        'aiReason', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      isStr(data.ownerName, 1, 40) &&
+      isStr(data.ownerAvatar, 0, 500) &&
+      isStr(data.trickName, 1, 120) &&
+      isStr(data.description, 0, 500) &&
+      isStr(data.videoUrl, 1, 600) &&
+      data.videoSource in ['url', 'upload'] &&
+      data.status in ['pending', 'approved', 'rejected'] &&
+      data.pointsAwarded is int && data.pointsAwarded >= 0 && data.pointsAwarded <= 50000 &&
+      data.tokensAwarded is int && data.tokensAwarded >= 0 && data.tokensAwarded <= 500 &&
+      isStr(data.reviewedByName, 0, 60) &&
+      isStr(data.reviewNote, 0, 400) &&
+      data.autoRatedByAi is bool &&
+      data.aiConfidence is number && data.aiConfidence >= 0 && data.aiConfidence <= 1 &&
+      isStr(data.aiReason, 0, 400);
+    }
+
+    function isValidTemplate(data) {
+      return data.keys().hasAll([
+        'trickName', 'normalizedName', 'points', 'notes',
+        'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'trickName', 'normalizedName', 'points', 'notes',
+        'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+      ]) &&
+      isStr(data.trickName, 1, 120) &&
+      isStr(data.normalizedName, 1, 120) &&
+      data.points is int && data.points >= 0 && data.points <= 50000 &&
+      isStr(data.notes, 0, 400) &&
+      isValidId(data.createdByUid) &&
+      isStr(data.createdByName, 1, 40);
+    }
+
+    function isValidDuel(data) {
+      return data.keys().hasAll([
+        'challengerUid', 'challengerName', 'challengerAvatar',
+        'opponentUid', 'opponentName', 'opponentAvatar',
+        'status', 'title',
+        'challengerVideoUrl', 'challengerVideoSource',
+        'opponentVideoUrl', 'opponentVideoSource',
+        'winnerUid', 'winnerName', 'pointsAwarded', 'eloAwarded',
+        'resolvedByName', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'challengerUid', 'challengerName', 'challengerAvatar',
+        'opponentUid', 'opponentName', 'opponentAvatar',
+        'status', 'title',
+        'challengerVideoUrl', 'challengerVideoSource',
+        'opponentVideoUrl', 'opponentVideoSource',
+        'winnerUid', 'winnerName', 'pointsAwarded', 'eloAwarded',
+        'resolvedByName', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.challengerUid) &&
+      isStr(data.challengerName, 1, 40) &&
+      isStr(data.challengerAvatar, 0, 500) &&
+      isValidId(data.opponentUid) &&
+      isStr(data.opponentName, 1, 40) &&
+      isStr(data.opponentAvatar, 0, 500) &&
+      data.status in ['pending', 'accepted', 'declined', 'ready', 'completed'] &&
+      isStr(data.title, 1, 120) &&
+      isStr(data.challengerVideoUrl, 0, 600) &&
+      data.challengerVideoSource in ['url', 'upload'] &&
+      isStr(data.opponentVideoUrl, 0, 600) &&
+      data.opponentVideoSource in ['url', 'upload'] &&
+      isStr(data.winnerUid, 0, 128) &&
+      isStr(data.winnerName, 0, 40) &&
+      data.pointsAwarded is int && data.pointsAwarded >= 0 && data.pointsAwarded <= 50000 &&
+      data.eloAwarded is int && data.eloAwarded >= 0 && data.eloAwarded <= 120 &&
+      isStr(data.resolvedByName, 0, 40);
+    }
+
+    function isValidKeyRequest(data) {
+      return data.keys().hasAll([
+        'requesterUid', 'requesterName', 'theme', 'status',
+        'issuedKey', 'aiNote', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'requesterUid', 'requesterName', 'theme', 'status',
+        'issuedKey', 'aiNote', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.requesterUid) &&
+      isStr(data.requesterName, 1, 40) &&
+      data.theme == 'rainbow' &&
+      data.status in ['pending', 'approved', 'rejected'] &&
+      isStr(data.issuedKey, 0, 64) &&
+      isStr(data.aiNote, 0, 200);
+    }
+
+    function isValidThemeKey(data) {
+      return data.keys().hasAll([
+        'keyCode', 'theme', 'targetUid', 'targetName',
+        'used', 'usedByUid', 'aiNote', 'createdByUid',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'keyCode', 'theme', 'targetUid', 'targetName',
+        'used', 'usedByUid', 'aiNote', 'createdByUid',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isStr(data.keyCode, 6, 64) &&
+      data.theme == 'rainbow' &&
+      isValidId(data.targetUid) &&
+      isStr(data.targetName, 1, 40) &&
+      data.used is bool &&
+      isStr(data.usedByUid, 0, 128) &&
+      isStr(data.aiNote, 0, 200) &&
+      isValidId(data.createdByUid);
+    }
+
+    function isValidMail(data) {
+      return data.keys().hasAll([
+        'senderUid', 'senderName', 'category', 'subject', 'message',
+        'status', 'adminReply', 'repliedByName', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'senderUid', 'senderName', 'category', 'subject', 'message',
+        'status', 'adminReply', 'repliedByName', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.senderUid) &&
+      isStr(data.senderName, 1, 40) &&
+      data.category in ['add', 'remove', 'review', 'other'] &&
+      isStr(data.subject, 1, 100) &&
+      isStr(data.message, 1, 1500) &&
+      data.status in ['open', 'replied', 'closed'] &&
+      isStr(data.adminReply, 0, 1500) &&
+      isStr(data.repliedByName, 0, 40);
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+        'senderUid', 'senderName', 'senderAvatar', 'senderTag',
+        'senderRole', 'senderFrame', 'senderElo', 'text',
+        'mediaUrl', 'mediaKind', 'replyToName', 'replyToText', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'senderUid', 'senderName', 'senderAvatar', 'senderTag',
+        'senderRole', 'senderFrame', 'senderElo', 'text',
+        'mediaUrl', 'mediaKind', 'replyToName', 'replyToText', 'createdAt'
+      ]) &&
+      isValidId(data.senderUid) &&
+      isStr(data.senderName, 1, 40) &&
+      isStr(data.senderAvatar, 0, 500) &&
+      isStr(data.senderTag, 0, 24) &&
+      isValidRole(data.senderRole) &&
+      isStr(data.senderFrame, 0, 40) &&
+      data.senderElo is int && data.senderElo >= 0 && data.senderElo <= 120 &&
+      isStr(data.text, 0, 1000) &&
+      isStr(data.mediaUrl, 0, 600) &&
+      data.mediaKind in ['none', 'image', 'video'] &&
+      isStr(data.replyToName, 0, 40) &&
+      isStr(data.replyToText, 0, 160) &&
+      (data.text.size() > 0 || data.mediaUrl.size() > 0);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+        'targetUid', 'title', 'body', 'kind', 'read', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'targetUid', 'title', 'body', 'kind', 'read', 'createdAt'
+      ]) &&
+      isStr(data.targetUid, 1, 128) &&
+      isStr(data.title, 1, 120) &&
+      isStr(data.body, 1, 300) &&
+      data.kind in ['trick', 'key', 'duel', 'gift', 'mail', 'ai'] &&
+      data.read is bool;
+    }
+
+    // ===== Public Players (No PII) =====
+    match /players/{uid} {
+      allow get: if isValidId(uid);
+      allow list: if true;
+
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidPlayer(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isHeadAdmin() && incoming().role == 'super_admin') ||
+          (!isHeadAdmin() && incoming().role == 'player' && incoming().points == 0 && incoming().tokens == 0 && incoming().elo == 0 && incoming().wins == 0 && incoming().losses == 0)
+        );
+
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isValidPlayer(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Head admin has full authority (roles, gifts, points, elo, etc.)
+          isSuperAdmin() ||
+          // Regular admin can award points/tokens/elo/wins/losses/hardestTrick and appoint junior_admin
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['points', 'tokens', 'hardestTrick', 'elo', 'wins', 'losses', 'role', 'updatedAt']) &&
+            (incoming().role == existing().role || (existing().role == 'player' && incoming().role == 'junior_admin') || (existing().role == 'junior_admin' && incoming().role == 'player'))
+          ) ||
+          // Junior admin can award points/tokens/hardestTrick during trick reviews
+          (
+            isJuniorOrHigher() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['points', 'tokens', 'hardestTrick', 'updatedAt']) &&
+            incoming().points >= existing().points &&
+            incoming().tokens >= existing().tokens
+          ) ||
+          // Owner editing profile cosmetics (nickname, tag, avatar, equipped frame/skin/theme)
+          (
+            request.auth.uid == uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname', 'customTag', 'avatarUrl', 'activeFrame', 'activeSkin', 'activeTheme', 'updatedAt'
+            ]) &&
+            (incoming().activeTheme != 'rainbow' || ('rainbow' in existing().unlockedThemes))
+          ) ||
+          // Owner purchasing shop frames/skins (tokens must strictly decrease)
+          (
+            request.auth.uid == uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'tokens', 'ownedFrames', 'ownedSkins', 'activeFrame', 'activeSkin', 'updatedAt'
+            ]) &&
+            incoming().tokens < existing().tokens &&
+            incoming().tokens >= 0
+          ) ||
+          // Owner unlocking rainbow theme via single-use key
+          (
+            request.auth.uid == uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['unlockedThemes', 'activeTheme', 'updatedAt']) &&
+            ('rainbow' in incoming().unlockedThemes) &&
+            !('rainbow' in existing().unlockedThemes)
+          ) ||
+          // Owner receiving instant AI auto-rated points/tokens
+          (
+            request.auth.uid == uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['points', 'tokens', 'hardestTrick', 'updatedAt']) &&
+            incoming().points >= existing().points &&
+            incoming().points <= existing().points + 1000 &&
+            incoming().tokens >= existing().tokens &&
+            incoming().tokens <= existing().tokens + 40
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // ===== Isolated User Private PII =====
+    match /userPrivate/{uid} {
+      allow get: if isValidId(uid) && (isHeadAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isHeadAdmin();
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserPrivate(incoming()) &&
+        incoming().uid == uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserPrivate(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // ===== Trick Submissions =====
+    match /tricks/{trickId} {
+      allow get: if isValidId(trickId);
+      allow list: if true;
+
+      allow create: if isVerified() &&
+        isValidId(trickId) &&
+        isValidTrick(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().status == 'pending' && incoming().pointsAwarded == 0 && incoming().tokensAwarded == 0) ||
+          (incoming().status == 'approved' && incoming().autoRatedByAi == true && incoming().pointsAwarded <= 1000 && incoming().tokensAwarded <= 40)
+        );
+
+      allow update: if isVerified() &&
+        isValidId(trickId) &&
+        isValidTrick(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            isJuniorOrHigher() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'pointsAwarded', 'tokensAwarded', 'reviewedByName', 'reviewNote', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(trickId) && isVerified() && (
+        isAdmin() || existing().ownerUid == request.auth.uid
+      );
+    }
+
+    // ===== AI Reference Trick Templates =====
+    match /trickTemplates/{templateId} {
+      allow get: if isValidId(templateId);
+      allow list: if true;
+
+      allow create: if isJuniorOrHigher() &&
+        isValidId(templateId) &&
+        isValidTemplate(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isJuniorOrHigher() &&
+        isValidId(templateId) &&
+        isValidTemplate(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(templateId);
+    }
+
+    // ===== Duels / Battles =====
+    match /duels/{duelId} {
+      allow get: if isValidId(duelId);
+      allow list: if true;
+
+      allow create: if isVerified() &&
+        isValidId(duelId) &&
+        isValidDuel(incoming()) &&
+        incoming().challengerUid == request.auth.uid &&
+        incoming().challengerUid != incoming().opponentUid &&
+        incoming().status == 'pending' &&
+        incoming().winnerUid == '' &&
+        incoming().pointsAwarded == 0 &&
+        incoming().eloAwarded == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(duelId) &&
+        isValidDuel(incoming()) &&
+        incoming().challengerUid == existing().challengerUid &&
+        incoming().opponentUid == existing().opponentUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'completed' &&
+            (
+              // Opponent accepts or declines
+              (
+                request.auth.uid == existing().opponentUid &&
+                existing().status == 'pending' &&
+                incoming().status in ['accepted', 'declined'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              ) ||
+              // Challenger submits video
+              (
+                request.auth.uid == existing().challengerUid &&
+                existing().status in ['accepted', 'ready'] &&
+                incoming().status in ['accepted', 'ready'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['challengerVideoUrl', 'challengerVideoSource', 'status', 'updatedAt'])
+              ) ||
+              // Opponent submits video
+              (
+                request.auth.uid == existing().opponentUid &&
+                existing().status in ['accepted', 'ready'] &&
+                incoming().status in ['accepted', 'ready'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['opponentVideoUrl', 'opponentVideoSource', 'status', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(duelId);
+    }
+
+    // ===== Theme Key Requests =====
+    match /keyRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() && (
+        isSuperAdmin() || existing().requesterUid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isSuperAdmin() || resource.data.requesterUid == request.auth.uid
+      );
+
+      allow create: if isVerified() &&
+        isValidId(requestId) &&
+        isValidKeyRequest(incoming()) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().issuedKey == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(requestId) &&
+        isValidKeyRequest(incoming()) &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidId(requestId);
+    }
+
+    // ===== Single-Use Theme Keys =====
+    match /themeKeys/{keyId} {
+      allow get: if isValidId(keyId) && isVerified() && (
+        isSuperAdmin() || existing().targetUid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isSuperAdmin() || resource.data.targetUid == request.auth.uid
+      );
+
+      allow create: if isSuperAdmin() &&
+        isValidId(keyId) &&
+        isValidThemeKey(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().used == false &&
+        incoming().usedByUid == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(keyId) &&
+        isValidThemeKey(incoming()) &&
+        incoming().keyCode == existing().keyCode &&
+        incoming().targetUid == existing().targetUid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            existing().used == false &&
+            existing().targetUid == request.auth.uid &&
+            incoming().used == true &&
+            incoming().usedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedByUid', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(keyId);
+    }
+
+    // ===== Admin Mail (Feedback) =====
+    match /adminMail/{mailId} {
+      allow get: if isValidId(mailId) && isVerified() && (
+        isAdmin() || existing().senderUid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || resource.data.senderUid == request.auth.uid
+      );
+
+      allow create: if isVerified() &&
+        isValidId(mailId) &&
+        isValidMail(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().adminReply == '' &&
+        incoming().repliedByName == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(mailId) &&
+        isValidMail(incoming()) &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'repliedByName', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(mailId);
+    }
+
+    // ===== Global Chat =====
+    match /chatMessages/{messageId} {
+      allow get: if isValidId(messageId);
+      allow list: if true;
+
+      allow create: if isVerified() &&
+        isValidId(messageId) &&
+        isValidChatMessage(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow delete: if isValidId(messageId) && isVerified() && (
+        isAdmin() || existing().senderUid == request.auth.uid
+      );
+    }
+
+    // ===== Notifications =====
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isVerified() && (
+        isSuperAdmin() ||
+        existing().targetUid == request.auth.uid ||
+        (existing().targetUid == 'admins' && isJuniorOrHigher())
+      );
+      allow list: if isVerified() && (
+        isSuperAdmin() ||
+        resource.data.targetUid == request.auth.uid ||
+        (resource.data.targetUid == 'admins' && isJuniorOrHigher())
+      );
+
+      allow create: if isVerified() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().read == false &&
+        incoming().createdAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().targetUid == existing().targetUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+        (
+          isSuperAdmin() ||
+          existing().targetUid == request.auth.uid ||
+          (existing().targetUid == 'admins' && isJuniorOrHigher())
+        );
+
+      allow delete: if isVerified() && isValidId(notificationId) && (
+        isSuperAdmin() || existing().targetUid == request.auth.uid
+      );
+    }
+  }
+}

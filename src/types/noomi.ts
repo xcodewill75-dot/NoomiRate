@@ -1,0 +1,443 @@
+export type UserRole = 'super_admin' | 'admin' | 'junior_admin' | 'player';
+
+export type ThemeId =
+  | 'crimson'
+  | 'emerald'
+  | 'amber'
+  | 'violet'
+  | 'slate'
+  | 'cobalt'
+  | 'rainbow'
+  | 'noomifroz';
+
+export type FrameId =
+  | 'none'
+  | 'bronze'
+  | 'silver'
+  | 'gold'
+  | 'cyan_glow'
+  | 'junior_red'
+  | 'admin_red_glow'
+  | 'super_rainbow'
+  | 'ice'
+  | 'icicles'
+  | 'magma'
+  | 'candy_frame'
+  | 'crystal'
+  | 'plasma'
+  | 'obsidian_diamond';
+
+export type SkinId =
+  | 'default'
+  | 'candy'
+  | 'lava'
+  | 'nebula'
+  | 'frost_skin'
+  | 'royal_gold'
+  | 'emerald_blade'
+  | 'crimson_flux'
+  | 'sakura';
+
+export interface PlayerProfile {
+  uid: string;
+  nickname: string;
+  customTag: string;
+  avatarUrl: string;
+  points: number;
+  tokens: number;
+  hardestTrick: string;
+  elo: number;
+  role: UserRole;
+  activeFrame: FrameId;
+  activeSkin: SkinId;
+  ownedFrames: FrameId[];
+  ownedSkins: SkinId[];
+  unlockedThemes: ThemeId[];
+  activeTheme: ThemeId;
+  wins: number;
+  losses: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface TrickSubmission {
+  id: string;
+  ownerUid: string;
+  ownerName: string;
+  ownerAvatar: string;
+  trickName: string;
+  description: string;
+  videoUrl: string;
+  videoSource: 'url' | 'upload';
+  status: 'pending' | 'approved' | 'rejected';
+  pointsAwarded: number;
+  tokensAwarded: number;
+  reviewedByName: string;
+  reviewNote: string;
+  autoRatedByAi: boolean;
+  aiConfidence: number;
+  aiReason: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface TrickTemplate {
+  id: string;
+  trickName: string;
+  normalizedName: string;
+  points: number;
+  notes: string;
+  createdByUid: string;
+  createdByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Duel {
+  id: string;
+  challengerUid: string;
+  challengerName: string;
+  challengerAvatar: string;
+  opponentUid: string;
+  opponentName: string;
+  opponentAvatar: string;
+  status: 'pending' | 'accepted' | 'declined' | 'ready' | 'completed';
+  title: string;
+  challengerVideoUrl: string;
+  challengerVideoSource: 'url' | 'upload';
+  opponentVideoUrl: string;
+  opponentVideoSource: 'url' | 'upload';
+  winnerUid: string;
+  winnerName: string;
+  pointsAwarded: number;
+  eloAwarded: number;
+  resolvedByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KeyRequest {
+  id: string;
+  requesterUid: string;
+  requesterName: string;
+  theme: 'rainbow';
+  status: 'pending' | 'approved' | 'rejected';
+  issuedKey: string;
+  aiNote: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ThemeKey {
+  id: string;
+  keyCode: string;
+  theme: 'rainbow';
+  targetUid: string;
+  targetName: string;
+  used: boolean;
+  usedByUid: string;
+  aiNote: string;
+  createdByUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AdminMail {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  category: 'add' | 'remove' | 'review' | 'other';
+  subject: string;
+  message: string;
+  status: 'open' | 'replied' | 'closed';
+  adminReply: string;
+  repliedByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderAvatar: string;
+  senderTag: string;
+  senderRole: UserRole;
+  senderFrame: FrameId;
+  senderElo: number;
+  text: string;
+  mediaUrl: string;
+  mediaKind: 'none' | 'image' | 'video';
+  replyToName: string;
+  replyToText: string;
+  createdAt?: unknown;
+}
+
+export interface AppNotification {
+  id: string;
+  targetUid: string; // uid or 'admins'
+  title: string;
+  body: string;
+  kind: 'trick' | 'key' | 'duel' | 'gift' | 'mail' | 'ai';
+  read: boolean;
+  createdAt?: unknown;
+}
+
+// ==========================================
+// Domain Rules & Exact Reward Formulas
+// ==========================================
+
+export const HEAD_ADMIN_EMAIL = 'xcodewill75@gmail.com';
+
+export const DEFAULT_AVATARS = [
+  '/src/assets/images/avatar_noomi_pro_1798675398860.jpg',
+  '/src/assets/images/avatar_ice_rider_1798675400063.jpg',
+];
+
+export const HERO_BANNER_URL = '/src/assets/images/hero_arena_banner_1798675398479.jpg';
+export const NOOMIFROZ_BG_URL = '/src/assets/images/noomifroz_backdrop_1798675398584.jpg';
+
+export function calculateNoomiTokens(points: number): number {
+  if (points >= 350) return 40;
+  if (points >= 201) return 20;
+  if (points >= 101) return 10;
+  if (points >= 51) return 5;
+  if (points >= 10) return 1;
+  return 0;
+}
+
+export interface EloLevelInfo {
+  level: 1 | 2 | 3;
+  label: string;
+  min: number;
+  max: number;
+  clampedElo: number;
+  progressPct: number;
+}
+
+export function getNoomiFaceLevel(elo: number): EloLevelInfo {
+  const clampedElo = Math.max(0, Math.min(120, Math.floor(elo)));
+  if (clampedElo >= 81) {
+    return {
+      level: 3,
+      label: '3 уровень NoomiFace',
+      min: 81,
+      max: 120,
+      clampedElo,
+      progressPct: Math.round(((clampedElo - 80) / 40) * 100),
+    };
+  }
+  if (clampedElo >= 41) {
+    return {
+      level: 2,
+      label: '2 уровень NoomiFace',
+      min: 41,
+      max: 80,
+      clampedElo,
+      progressPct: Math.round(((clampedElo - 40) / 40) * 100),
+    };
+  }
+  return {
+    level: 1,
+    label: '1 уровень NoomiFace',
+    min: 0,
+    max: 40,
+    clampedElo,
+    progressPct: Math.round((clampedElo / 40) * 100),
+  };
+}
+
+export function getRoleLabel(role: UserRole): string {
+  switch (role) {
+    case 'super_admin':
+      return 'Главный админ';
+    case 'admin':
+      return 'Админ';
+    case 'junior_admin':
+      return 'Мл. админ';
+    default:
+      return 'Игрок';
+  }
+}
+
+export function canReviewTricks(role: UserRole): boolean {
+  return role === 'super_admin' || role === 'admin' || role === 'junior_admin';
+}
+
+export function canManageDuelsAndMail(role: UserRole): boolean {
+  return role === 'super_admin' || role === 'admin';
+}
+
+export function getUnlockedScoreFrames(points: number): FrameId[] {
+  const list: FrameId[] = [];
+  if (points >= 1000) list.push('bronze');
+  if (points >= 2500) list.push('silver');
+  if (points >= 5000) list.push('gold');
+  if (points >= 7500) list.push('cyan_glow');
+  return list;
+}
+
+export function getRoleFrame(role: UserRole): FrameId | null {
+  if (role === 'super_admin') return 'super_rainbow';
+  if (role === 'admin') return 'admin_red_glow';
+  if (role === 'junior_admin') return 'junior_red';
+  return null;
+}
+
+export function getDefaultFrameForPlayer(player: Pick<PlayerProfile, 'role' | 'points' | 'activeFrame' | 'ownedFrames'>): FrameId {
+  if (player.activeFrame && player.activeFrame !== 'none') {
+    const scoreFrames = getUnlockedScoreFrames(player.points);
+    const roleFrame = getRoleFrame(player.role);
+    if (
+      player.ownedFrames.includes(player.activeFrame) ||
+      scoreFrames.includes(player.activeFrame) ||
+      roleFrame === player.activeFrame
+    ) {
+      return player.activeFrame;
+    }
+  }
+  const roleFrame = getRoleFrame(player.role);
+  if (roleFrame) return roleFrame;
+  if (player.points >= 7500) return 'cyan_glow';
+  if (player.points >= 5000) return 'gold';
+  if (player.points >= 2500) return 'silver';
+  if (player.points >= 1000) return 'bronze';
+  return 'none';
+}
+
+export function normalizeTrickName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export interface FrameCatalogItem {
+  id: FrameId;
+  name: string;
+  description: string;
+  price: number;
+  category: 'score' | 'role' | 'shop';
+  requirement?: string;
+}
+
+export const FRAME_CATALOG: FrameCatalogItem[] = [
+  { id: 'bronze', name: 'Бронзовая', description: 'Выдаётся за 1 000+ баллов', price: 0, category: 'score', requirement: '1 000+ баллов' },
+  { id: 'silver', name: 'Серебряная', description: 'Выдаётся за 2 500+ баллов', price: 0, category: 'score', requirement: '2 500+ баллов' },
+  { id: 'gold', name: 'Золотая', description: 'Выдаётся за 5 000+ баллов', price: 0, category: 'score', requirement: '5 000+ баллов' },
+  { id: 'cyan_glow', name: 'Голубое сияние', description: 'Светящаяся голубая рамка за 7 500+ баллов', price: 0, category: 'score', requirement: '7 500+ баллов' },
+  { id: 'junior_red', name: 'Красная (Мл. админ)', description: 'Знак младшего администратора', price: 0, category: 'role', requirement: 'Младший админ' },
+  { id: 'admin_red_glow', name: 'Красное сияние (Админ)', description: 'Светящаяся красная рамка админа', price: 0, category: 'role', requirement: 'Админ' },
+  { id: 'super_rainbow', name: 'Радужная (Гл. админ)', description: 'Переливающаяся рамка главного админа', price: 0, category: 'role', requirement: 'Главный админ' },
+  { id: 'ice', name: 'Ледяная рамка', description: 'Лимитированный ледниковый контур с морозным блеском', price: 35, category: 'shop' },
+  { id: 'icicles', name: 'Сосульки и лёд', description: 'Лимитированная рамка с ледяными сосульками по краям', price: 65, category: 'shop' },
+  { id: 'magma', name: 'Адское пламя', description: 'Огненно-лавовая окантовка с угольным жаром', price: 50, category: 'shop' },
+  { id: 'candy_frame', name: 'Конфетный вихрь', description: 'Яркая карамельная рамка с глянцевым отблеском', price: 40, category: 'shop' },
+  { id: 'crystal', name: 'Хрустальное сияние', description: 'Гранёная алмазная рамка с холодным свечением', price: 55, category: 'shop' },
+  { id: 'plasma', name: 'Неоновая плазма', description: 'Живой электрический ореол вокруг аватара', price: 75, category: 'shop' },
+  { id: 'obsidian_diamond', name: 'Тёмный алмаз', description: 'Редкая чёрно-белая оправа с острым блеском', price: 95, category: 'shop' },
+];
+
+export interface SkinCatalogItem {
+  id: SkinId;
+  name: string;
+  description: string;
+  price: number;
+  previewClass: string;
+}
+
+export const SKIN_CATALOG: SkinCatalogItem[] = [
+  {
+    id: 'default',
+    name: 'Стандарт (Металл)',
+    description: 'Бронза, серебро и золото на подиуме и графит в списке',
+    price: 0,
+    previewClass: 'skin-default-preview',
+  },
+  {
+    id: 'candy',
+    name: 'Конфетная',
+    description: 'Яркий розово-мятный карамельный фон вместо стандартной вкладки',
+    price: 25,
+    previewClass: 'skin-candy',
+  },
+  {
+    id: 'lava',
+    name: 'Лава',
+    description: 'Раскалённая магма и чёрный базальт',
+    price: 35,
+    previewClass: 'skin-lava',
+  },
+  {
+    id: 'frost_skin',
+    name: 'Ледяной кристалл',
+    description: 'Морозное стекло и северное свечение',
+    price: 40,
+    previewClass: 'skin-frost_skin',
+  },
+  {
+    id: 'nebula',
+    name: 'Галактика',
+    description: 'Глубокий космос с переливами звёздной туманности',
+    price: 45,
+    previewClass: 'skin-nebula',
+  },
+  {
+    id: 'royal_gold',
+    name: 'Королевское золото',
+    description: 'Матовый обсидиан с жидким золотым отливом',
+    price: 60,
+    previewClass: 'skin-royal_gold',
+  },
+  {
+    id: 'emerald_blade',
+    name: 'Изумрудный клинок',
+    description: 'Тёмный нефрит и острое изумрудное сияние',
+    price: 30,
+    previewClass: 'skin-emerald_blade',
+  },
+  {
+    id: 'crimson_flux',
+    name: 'Алый шторм',
+    description: 'Усиленный рубиновый градиент с сияющим отливом',
+    price: 35,
+    previewClass: 'skin-crimson_flux',
+  },
+  {
+    id: 'sakura',
+    name: 'Ночная сакура',
+    description: 'Сумеречный графит и лепестковые оттенки',
+    price: 45,
+    previewClass: 'skin-sakura',
+  },
+];
+
+export interface ThemeMeta {
+  id: ThemeId;
+  name: string;
+  swatch: string;
+  description: string;
+  lockedByKey?: boolean;
+  special?: boolean;
+}
+
+export const REGULAR_THEMES: ThemeMeta[] = [
+  { id: 'crimson', name: 'Красный обсидиан', swatch: '#dc2626', description: 'Классическая чёрно-красная тема с сиянием' },
+  { id: 'emerald', name: 'Изумрудная тень', swatch: '#10b981', description: 'Тёмный графит и нефритовое свечение' },
+  { id: 'amber', name: 'Янтарный закат', swatch: '#f59e0b', description: 'Угольная база и тёплый золотой акцент' },
+  { id: 'violet', name: 'Фиолетовая ночь', swatch: '#a855f7', description: 'Глубокий чёрный и аметистовое сияние' },
+  { id: 'cobalt', name: 'Кобальт', swatch: '#3b82f6', description: 'Холодный сланец и электрический синий' },
+  { id: 'slate', name: 'Графитовая сталь', swatch: '#94a3b8', description: 'Строгий монохром без лишних красок' },
+  {
+    id: 'rainbow',
+    name: 'Радужная',
+    swatch: 'linear-gradient(90deg,#ff3b30,#ff9500,#ffcc00,#34c759,#007aff,#af52de)',
+    description: 'Переливающиеся цвета по всему сайту (нужен одноразовый ИИ-ключ)',
+    lockedByKey: true,
+  },
+];
+
+export const NOOMIFROZ_THEME: ThemeMeta = {
+  id: 'noomifroz',
+  name: 'NoomiFroz',
+  swatch: '#7dd3fc',
+  description: 'Снежная тема во льду с падающими снежинками',
+  special: true,
+};
