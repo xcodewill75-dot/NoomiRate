@@ -77,7 +77,8 @@ service cloud.firestore {
         'uid', 'nickname', 'customTag', 'avatarUrl', 'points', 'tokens',
         'hardestTrick', 'elo', 'role', 'activeFrame', 'activeSkin',
         'ownedFrames', 'ownedSkins', 'unlockedThemes', 'activeTheme',
-        'verifiedColor', 'customFrameJson', 'wins', 'losses', 'createdAt', 'updatedAt'
+        'verifiedColor', 'customFrameJson', 'medalsGold', 'medalsSilver', 'medalsBronze',
+        'wins', 'losses', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
       isStr(data.nickname, 1, 40) &&
@@ -95,7 +96,10 @@ service cloud.firestore {
       isBoundedList(data.unlockedThemes, 30) &&
       isStr(data.activeTheme, 1, 30) &&
       (!('verifiedColor' in data) || isStr(data.verifiedColor, 1, 24)) &&
-      (!('customFrameJson' in data) || isStr(data.customFrameJson, 0, 2000)) &&
+      (!('customFrameJson' in data) || isStr(data.customFrameJson, 0, 3000)) &&
+      (!('medalsGold' in data) || (data.medalsGold is int && data.medalsGold >= 0 && data.medalsGold <= 10000)) &&
+      (!('medalsSilver' in data) || (data.medalsSilver is int && data.medalsSilver >= 0 && data.medalsSilver <= 10000)) &&
+      (!('medalsBronze' in data) || (data.medalsBronze is int && data.medalsBronze >= 0 && data.medalsBronze <= 10000)) &&
       data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
       data.losses is int && data.losses >= 0 && data.losses <= 100000;
     }
@@ -285,8 +289,46 @@ service cloud.firestore {
       isStr(data.targetUid, 1, 128) &&
       isStr(data.title, 1, 120) &&
       isStr(data.body, 1, 300) &&
-      data.kind in ['trick', 'key', 'duel', 'gift', 'mail', 'ai'] &&
+      data.kind in ['trick', 'key', 'duel', 'gift', 'mail', 'ai', 'medal'] &&
       data.read is bool;
+    }
+
+    function isValidMarketFrame(data) {
+      return data.keys().hasAll([
+        'name', 'creatorUid', 'creatorName', 'creatorAvatar',
+        'price', 'frameJson', 'purchases', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'name', 'creatorUid', 'creatorName', 'creatorAvatar',
+        'price', 'frameJson', 'purchases', 'createdAt', 'updatedAt'
+      ]) &&
+      isStr(data.name, 1, 32) &&
+      isValidId(data.creatorUid) &&
+      isStr(data.creatorName, 1, 40) &&
+      isStr(data.creatorAvatar, 0, 500) &&
+      data.price is int && data.price >= 0 && data.price <= 10000 &&
+      isStr(data.frameJson, 2, 3000) &&
+      data.purchases is int && data.purchases >= 0 && data.purchases <= 1000000;
+    }
+
+    function isValidWeeklyAward(data) {
+      return data.keys().hasAll([
+        'weekLabel', 'firstUid', 'firstName', 'firstPoints',
+        'secondUid', 'secondName', 'secondPoints',
+        'thirdUid', 'thirdName', 'thirdPoints',
+        'awardedByName', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'weekLabel', 'firstUid', 'firstName', 'firstPoints',
+        'secondUid', 'secondName', 'secondPoints',
+        'thirdUid', 'thirdName', 'thirdPoints',
+        'awardedByName', 'createdAt'
+      ]) &&
+      isStr(data.weekLabel, 1, 64) &&
+      isStr(data.firstUid, 0, 128) && isStr(data.firstName, 0, 40) && data.firstPoints is int && data.firstPoints >= 0 &&
+      isStr(data.secondUid, 0, 128) && isStr(data.secondName, 0, 40) && data.secondPoints is int && data.secondPoints >= 0 &&
+      isStr(data.thirdUid, 0, 128) && isStr(data.thirdName, 0, 40) && data.thirdPoints is int && data.thirdPoints >= 0 &&
+      isStr(data.awardedByName, 1, 40);
     }
 
     // ===== Public Players (No PII) =====
@@ -337,11 +379,11 @@ service cloud.firestore {
             (incoming().activeTheme != 'rainbow' || ('rainbow' in existing().unlockedThemes)) &&
             (incoming().activeSkin != 'gold_tier' || existing().points >= 5000 || existing().role == 'super_admin')
           ) ||
-          // Owner purchasing shop frames/skins (tokens must strictly decrease)
+          // Owner purchasing shop frames/skins/market frames (tokens must strictly decrease)
           (
             request.auth.uid == uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'tokens', 'ownedFrames', 'ownedSkins', 'activeFrame', 'activeSkin', 'updatedAt'
+              'tokens', 'ownedFrames', 'ownedSkins', 'activeFrame', 'activeSkin', 'customFrameJson', 'updatedAt'
             ]) &&
             incoming().tokens < existing().tokens &&
             incoming().tokens >= 0
@@ -652,6 +694,60 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(notificationId) && (
         isSuperAdmin() || existing().targetUid == request.auth.uid
       );
+    }
+
+    // ===== Community Market Frames =====
+    match /marketFrames/{frameId} {
+      allow get: if isValidId(frameId);
+      allow list: if true;
+
+      allow create: if isVerified() &&
+        isValidId(frameId) &&
+        isValidMarketFrame(incoming()) &&
+        incoming().creatorUid == request.auth.uid &&
+        incoming().purchases == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(frameId) &&
+        isValidMarketFrame(incoming()) &&
+        incoming().creatorUid == existing().creatorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            existing().creatorUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'price', 'frameJson', 'updatedAt'])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['purchases', 'updatedAt']) &&
+            incoming().purchases == existing().purchases + 1
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(frameId) && (
+        isAdmin() || existing().creatorUid == request.auth.uid
+      );
+    }
+
+    // ===== Weekly Podium Medals History =====
+    match /weeklyAwards/{weekKey} {
+      allow get: if isValidId(weekKey);
+      allow list: if true;
+
+      allow create: if isSuperAdmin() &&
+        isValidId(weekKey) &&
+        isValidWeeklyAward(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(weekKey) &&
+        isValidWeeklyAward(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+
+      allow delete: if isSuperAdmin() && isValidId(weekKey);
     }
   }
 }

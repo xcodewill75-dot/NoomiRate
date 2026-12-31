@@ -1,11 +1,11 @@
 import React, { useEffect, useId, useState } from 'react';
 import { User } from 'lucide-react';
-import type {
-  CustomFrameConfig,
-  FrameDecorItem,
-  FrameDecorPosition,
-  FrameId,
-  FrameTextureId,
+import {
+  getDecorCoords,
+  type CustomFrameConfig,
+  type FrameDecorItem,
+  type FrameId,
+  type FrameTextureId,
 } from '../types/noomi';
 
 interface AvatarBoxProps {
@@ -33,17 +33,6 @@ const DECOR_PIXEL_SIZE: Record<NonNullable<AvatarBoxProps['size']>, { sm: number
   lg: { sm: 20, md: 25, lg: 31 },
   xl: { sm: 24, md: 31, lg: 38 },
   '2xl': { sm: 34, md: 44, lg: 54 },
-};
-
-const POSITION_STYLES: Record<FrameDecorPosition, React.CSSProperties> = {
-  'top-left': { top: '-10%', left: '-10%' },
-  top: { top: '-13%', left: '50%', transform: 'translateX(-50%)' },
-  'top-right': { top: '-10%', right: '-10%' },
-  left: { top: '50%', left: '-13%', transform: 'translateY(-50%)' },
-  right: { top: '50%', right: '-13%', transform: 'translateY(-50%)' },
-  'bottom-left': { bottom: '-10%', left: '-10%' },
-  bottom: { bottom: '-13%', left: '50%', transform: 'translateX(-50%)' },
-  'bottom-right': { bottom: '-10%', right: '-10%' },
 };
 
 function getRadiusClass(shape: CustomFrameConfig['baseShape'], size: NonNullable<AvatarBoxProps['size']>): string {
@@ -432,12 +421,20 @@ export const AvatarBox: React.FC<AvatarBoxProps> = ({
         {/* Custom geometric shapes & emojis around the frame */}
         {customFrame.items.map((item) => {
           const px = decorSizes[item.size] || decorSizes.md;
+          const coords = getDecorCoords(item);
+          const rot = item.rotation || 0;
+          const sx = item.flipX ? -1 : 1;
+          const sy = item.flipY ? -1 : 1;
           return (
             <span
               key={item.id}
               aria-hidden="true"
               className="pointer-events-none absolute z-10 flex items-center justify-center"
-              style={POSITION_STYLES[item.position]}
+              style={{
+                left: `${coords.x}%`,
+                top: `${coords.y}%`,
+                transform: `translate(-50%, -50%) rotate(${rot}deg) scaleX(${sx}) scaleY(${sy})`,
+              }}
             >
               <DecorGraphic item={item} px={px} uid={reactId} />
             </span>

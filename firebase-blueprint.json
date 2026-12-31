@@ -21,7 +21,10 @@
         "unlockedThemes": { "type": "array" },
         "activeTheme": { "type": "string", "maxLength": 30 },
         "verifiedColor": { "type": "string", "maxLength": 24 },
-        "customFrameJson": { "type": "string", "maxLength": 2000 },
+        "customFrameJson": { "type": "string", "maxLength": 3000 },
+        "medalsGold": { "type": "integer" },
+        "medalsSilver": { "type": "integer" },
+        "medalsBronze": { "type": "integer" },
         "wins": { "type": "integer" },
         "losses": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -301,11 +304,53 @@
         "targetUid": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 120 },
         "body": { "type": "string", "maxLength": 300 },
-        "kind": { "type": "string", "enum": ["trick", "key", "duel", "gift", "mail", "ai"] },
+        "kind": { "type": "string", "enum": ["trick", "key", "duel", "gift", "mail", "ai", "medal"] },
         "read": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["targetUid", "title", "body", "kind", "read", "createdAt"]
+    },
+    "MarketFrame": {
+      "title": "MarketFrame",
+      "description": "Player-created custom avatar frame published to the community shop with a price.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "creatorUid": { "type": "string", "maxLength": 128 },
+        "creatorName": { "type": "string", "maxLength": 40 },
+        "creatorAvatar": { "type": "string", "maxLength": 500 },
+        "price": { "type": "integer" },
+        "frameJson": { "type": "string", "maxLength": 3000 },
+        "purchases": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "creatorUid", "creatorName", "creatorAvatar", "price", "frameJson", "purchases", "createdAt", "updatedAt"]
+    },
+    "WeeklyAward": {
+      "title": "WeeklyAward",
+      "description": "Record of weekly podium medals awarded to 1st, 2nd, and 3rd place players.",
+      "type": "object",
+      "properties": {
+        "weekLabel": { "type": "string", "maxLength": 64 },
+        "firstUid": { "type": "string", "maxLength": 128 },
+        "firstName": { "type": "string", "maxLength": 40 },
+        "firstPoints": { "type": "integer" },
+        "secondUid": { "type": "string", "maxLength": 128 },
+        "secondName": { "type": "string", "maxLength": 40 },
+        "secondPoints": { "type": "integer" },
+        "thirdUid": { "type": "string", "maxLength": 128 },
+        "thirdName": { "type": "string", "maxLength": 40 },
+        "thirdPoints": { "type": "integer" },
+        "awardedByName": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "weekLabel", "firstUid", "firstName", "firstPoints",
+        "secondUid", "secondName", "secondPoints",
+        "thirdUid", "thirdName", "thirdPoints",
+        "awardedByName", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -348,6 +393,14 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "Push-style notifications for admins and players."
+    },
+    "/marketFrames/{frameId}": {
+      "schema": { "$ref": "#/entities/MarketFrame" },
+      "description": "Community marketplace of user-created frames."
+    },
+    "/weeklyAwards/{weekKey}": {
+      "schema": { "$ref": "#/entities/WeeklyAward" },
+      "description": "Weekly podium medal awards history."
     }
   }
 }

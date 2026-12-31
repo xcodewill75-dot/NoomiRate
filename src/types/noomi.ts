@@ -90,6 +90,11 @@ export interface FrameDecorItem {
   id: string;
   type: FrameDecorType;
   position: FrameDecorPosition;
+  x?: number; // -25..125 percent
+  y?: number; // -25..125 percent
+  rotation?: number; // 0..360 deg
+  flipX?: boolean;
+  flipY?: boolean;
   color: string;
   texture: FrameTextureId;
   emoji?: string;
@@ -104,6 +109,35 @@ export interface CustomFrameConfig {
   texture: FrameTextureId;
   thickness: number;
   items: FrameDecorItem[];
+}
+
+export interface MarketFrame {
+  id: string;
+  name: string;
+  creatorUid: string;
+  creatorName: string;
+  creatorAvatar: string;
+  price: number;
+  frameJson: string;
+  purchases: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WeeklyAward {
+  id: string; // weekKey YYYY-MM-DD (Monday UTC)
+  weekLabel: string;
+  firstUid: string;
+  firstName: string;
+  firstPoints: number;
+  secondUid: string;
+  secondName: string;
+  secondPoints: number;
+  thirdUid: string;
+  thirdName: string;
+  thirdPoints: number;
+  awardedByName: string;
+  createdAt?: unknown;
 }
 
 export type SkinId =
@@ -136,6 +170,9 @@ export interface PlayerProfile {
   activeTheme: ThemeId;
   verifiedColor?: VerifiedBadgeColor;
   customFrameJson?: string;
+  medalsGold?: number;
+  medalsSilver?: number;
+  medalsBronze?: number;
   wins: number;
   losses: number;
   createdAt?: unknown;
@@ -260,7 +297,7 @@ export interface AppNotification {
   targetUid: string; // uid or 'admins'
   title: string;
   body: string;
-  kind: 'trick' | 'key' | 'duel' | 'gift' | 'mail' | 'ai';
+  kind: 'trick' | 'key' | 'duel' | 'gift' | 'mail' | 'ai' | 'medal';
   read: boolean;
   createdAt?: unknown;
 }
@@ -465,6 +502,71 @@ function safeHex(val: unknown, fallback: string): string {
   return typeof val === 'string' && HEX_COLOR_RE.test(val) ? val : fallback;
 }
 
+export const POSITION_PRESET_COORDS: Record<FrameDecorPosition, { x: number; y: number }> = {
+  'top-left': { x: 4, y: 4 },
+  top: { x: 50, y: 0 },
+  'top-right': { x: 96, y: 4 },
+  left: { x: 0, y: 50 },
+  right: { x: 100, y: 50 },
+  'bottom-left': { x: 4, y: 96 },
+  bottom: { x: 50, y: 100 },
+  'bottom-right': { x: 96, y: 96 },
+};
+
+export function getDecorCoords(item: Pick<FrameDecorItem, 'position' | 'x' | 'y'>): { x: number; y: number } {
+  if (typeof item.x === 'number' && Number.isFinite(item.x) && typeof item.y === 'number' && Number.isFinite(item.y)) {
+    return {
+      x: Math.max(-25, Math.min(125, item.x)),
+      y: Math.max(-25, Math.min(125, item.y)),
+    };
+  }
+  return POSITION_PRESET_COORDS[item.position] || { x: 96, y: 4 };
+}
+
+export function getWeekStartUtc(date: Date = new Date()): Date {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const day = d.getUTCDay() || 7; // Monday = 1 .. Sunday = 7
+  d.setUTCDate(d.getUTCDate() - (day - 1));
+  return d;
+}
+
+export function formatWeekKey(monday: Date): string {
+  const y = monday.getUTCFullYear();
+  const m = String(monday.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(monday.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatWeekLabel(monday: Date): string {
+  const sunday = new Date(monday.getTime());
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  const fmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return `${fmt.format(monday)} – ${fmt.format(sunday)}`;
+}
+
+export function getCurrentWeekInfo(now: Date = new Date()): {
+  weekKey: string;
+  weekLabel: string;
+  prevWeekKey: string;
+  prevWeekLabel: string;
+  daysUntilNext: number;
+} {
+  const currentMonday = getWeekStartUtc(now);
+  const prevMonday = new Date(currentMonday.getTime());
+  prevMonday.setUTCDate(prevMonday.getUTCDate() - 7);
+  const nextMonday = new Date(currentMonday.getTime());
+  nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
+  const msLeft = Math.max(0, nextMonday.getTime() - now.getTime());
+  const daysUntilNext = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
+  return {
+    weekKey: formatWeekKey(currentMonday),
+    weekLabel: formatWeekLabel(currentMonday),
+    prevWeekKey: formatWeekKey(prevMonday),
+    prevWeekLabel: formatWeekLabel(prevMonday),
+    daysUntilNext,
+  };
+}
+
 export function parseCustomFrame(json?: string | null): CustomFrameConfig | null {
   if (!json || typeof json !== 'string') return null;
   try {
@@ -473,17 +575,29 @@ export function parseCustomFrame(json?: string | null): CustomFrameConfig | null
     const rawItems: unknown[] = Array.isArray(raw.items) ? raw.items.slice(0, 8) : [];
     const items: FrameDecorItem[] = rawItems
       .filter((it): it is Partial<FrameDecorItem> => Boolean(it) && typeof it === 'object')
-      .map((it, idx) => ({
-        id: typeof it.id === 'string' && it.id.length <= 24 ? it.id : `d${idx}`,
-        type: VALID_DECOR_TYPES.has(String(it.type)) ? (it.type as FrameDecorType) : 'star',
-        position: VALID_POSITIONS.has(String(it.position))
+      .map((it, idx) => {
+        const position = VALID_POSITIONS.has(String(it.position))
           ? (it.position as FrameDecorPosition)
-          : 'top-right',
-        color: safeHex(it.color, '#facc15'),
-        texture: VALID_TEXTURES.has(String(it.texture)) ? (it.texture as FrameTextureId) : 'solid',
-        emoji: typeof it.emoji === 'string' ? Array.from(it.emoji).slice(0, 2).join('') : '🔥',
-        size: it.size === 'sm' || it.size === 'lg' ? it.size : 'md',
-      }));
+          : 'top-right';
+        const coords = getDecorCoords({ position, x: it.x, y: it.y });
+        return {
+          id: typeof it.id === 'string' && it.id.length <= 24 ? it.id : `d${idx}`,
+          type: VALID_DECOR_TYPES.has(String(it.type)) ? (it.type as FrameDecorType) : 'star',
+          position,
+          x: Math.round(coords.x),
+          y: Math.round(coords.y),
+          rotation:
+            typeof it.rotation === 'number' && Number.isFinite(it.rotation)
+              ? ((Math.round(it.rotation) % 360) + 360) % 360
+              : 0,
+          flipX: Boolean(it.flipX),
+          flipY: Boolean(it.flipY),
+          color: safeHex(it.color, '#facc15'),
+          texture: VALID_TEXTURES.has(String(it.texture)) ? (it.texture as FrameTextureId) : 'solid',
+          emoji: typeof it.emoji === 'string' ? Array.from(it.emoji).slice(0, 2).join('') : '🔥',
+          size: it.size === 'sm' || it.size === 'lg' ? it.size : 'md',
+        };
+      });
 
     return {
       name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 32) : 'Моя рамка',
@@ -512,17 +626,26 @@ export function serializeCustomFrame(cfg: CustomFrameConfig): string {
     secondaryColor: safeHex(cfg.secondaryColor, '#38bdf8'),
     texture: VALID_TEXTURES.has(cfg.texture) ? cfg.texture : 'solid',
     thickness: Math.max(2, Math.min(6, Math.round(cfg.thickness || 3))),
-    items: (cfg.items || []).slice(0, 8).map((it, idx) => ({
-      id: (it.id || `d${idx}`).slice(0, 24),
-      type: VALID_DECOR_TYPES.has(it.type) ? it.type : 'star',
-      position: VALID_POSITIONS.has(it.position) ? it.position : 'top-right',
-      color: safeHex(it.color, '#facc15'),
-      texture: VALID_TEXTURES.has(it.texture) ? it.texture : 'solid',
-      ...(it.type === 'emoji' ? { emoji: Array.from(it.emoji || '🔥').slice(0, 2).join('') } : {}),
-      size: it.size === 'sm' || it.size === 'lg' ? it.size : 'md',
-    })),
+    items: (cfg.items || []).slice(0, 8).map((it, idx) => {
+      const position = VALID_POSITIONS.has(it.position) ? it.position : 'top-right';
+      const coords = getDecorCoords({ position, x: it.x, y: it.y });
+      return {
+        id: (it.id || `d${idx}`).slice(0, 24),
+        type: VALID_DECOR_TYPES.has(it.type) ? it.type : 'star',
+        position,
+        x: Math.round(coords.x),
+        y: Math.round(coords.y),
+        rotation: ((Math.round(it.rotation || 0) % 360) + 360) % 360,
+        ...(it.flipX ? { flipX: true } : {}),
+        ...(it.flipY ? { flipY: true } : {}),
+        color: safeHex(it.color, '#facc15'),
+        texture: VALID_TEXTURES.has(it.texture) ? it.texture : 'solid',
+        ...(it.type === 'emoji' ? { emoji: Array.from(it.emoji || '🔥').slice(0, 2).join('') } : {}),
+        size: it.size === 'sm' || it.size === 'lg' ? it.size : 'md',
+      };
+    }),
   };
-  return JSON.stringify(clean).slice(0, 2000);
+  return JSON.stringify(clean).slice(0, 3000);
 }
 
 export function normalizeTrickName(name: string): string {

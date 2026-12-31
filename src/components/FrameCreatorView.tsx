@@ -1,5 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Loader2, Plus, RotateCcw, Smile, Sparkles, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  FlipHorizontal2,
+  FlipVertical2,
+  Loader2,
+  Move,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Smile,
+  Sparkles,
+  Store,
+  Trash2,
+} from 'lucide-react';
 import {
   DEFAULT_AVATARS,
   DEFAULT_CUSTOM_FRAME,
@@ -7,6 +20,8 @@ import {
   FRAME_DECOR_TYPES,
   FRAME_POSITIONS,
   FRAME_TEXTURES,
+  POSITION_PRESET_COORDS,
+  getDecorCoords,
   parseCustomFrame,
   serializeCustomFrame,
   type CustomFrameConfig,
@@ -21,6 +36,7 @@ import { AvatarBox } from './AvatarBox';
 interface FrameCreatorViewProps {
   currentUser: PlayerProfile | null;
   onSaveCustomFrame: (json: string, equipNow: boolean) => Promise<void>;
+  onPublishToMarket: (payload: { name: string; price: number; frameJson: string }) => Promise<void>;
   onSignInPrompt: () => void;
 }
 
@@ -62,8 +78,8 @@ const STARTER_PRESETS: Array<{ label: string; config: CustomFrameConfig }> = [
       texture: 'fire_shiny',
       thickness: 4,
       items: [
-        { id: 'p1', type: 'diamond', position: 'top-left', color: '#f97316', texture: 'shiny', size: 'md' },
-        { id: 'p2', type: 'diamond', position: 'bottom-right', color: '#facc15', texture: 'shiny', size: 'md' },
+        { id: 'p1', type: 'triangle', position: 'top', x: 50, y: -4, rotation: 0, flipY: true, color: '#f97316', texture: 'shiny', size: 'md' },
+        { id: 'p2', type: 'diamond', position: 'bottom-right', x: 96, y: 96, rotation: 0, color: '#facc15', texture: 'shiny', size: 'md' },
       ],
     },
   },
@@ -77,9 +93,9 @@ const STARTER_PRESETS: Array<{ label: string; config: CustomFrameConfig }> = [
       texture: 'ice_glow',
       thickness: 4,
       items: [
-        { id: 'i1', type: 'emoji', position: 'top-left', color: '#7dd3fc', texture: 'ice_glow', emoji: '❄️', size: 'md' },
-        { id: 'i2', type: 'triangle', position: 'top-right', color: '#bae6fd', texture: 'ice_glow', size: 'sm' },
-        { id: 'i3', type: 'emoji', position: 'bottom-right', color: '#38bdf8', texture: 'ice_glow', emoji: '🧊', size: 'md' },
+        { id: 'i1', type: 'emoji', position: 'top-left', x: 4, y: 4, rotation: 0, color: '#7dd3fc', texture: 'ice_glow', emoji: '❄️', size: 'md' },
+        { id: 'i2', type: 'triangle', position: 'bottom', x: 50, y: 102, rotation: 0, flipY: true, color: '#bae6fd', texture: 'ice_glow', size: 'sm' },
+        { id: 'i3', type: 'emoji', position: 'bottom-right', x: 96, y: 96, rotation: 0, color: '#38bdf8', texture: 'ice_glow', emoji: '🧊', size: 'md' },
       ],
     },
   },
@@ -93,9 +109,9 @@ const STARTER_PRESETS: Array<{ label: string; config: CustomFrameConfig }> = [
       texture: 'metallic',
       thickness: 4,
       items: [
-        { id: 'c1', type: 'crown', position: 'top', color: '#facc15', texture: 'shiny', size: 'lg' },
-        { id: 'c2', type: 'star', position: 'bottom-left', color: '#facc15', texture: 'sparkle', size: 'sm' },
-        { id: 'c3', type: 'star', position: 'bottom-right', color: '#facc15', texture: 'sparkle', size: 'sm' },
+        { id: 'c1', type: 'crown', position: 'top', x: 50, y: -6, rotation: 0, color: '#facc15', texture: 'shiny', size: 'lg' },
+        { id: 'c2', type: 'star', position: 'bottom-left', x: 10, y: 92, rotation: 15, color: '#facc15', texture: 'sparkle', size: 'sm' },
+        { id: 'c3', type: 'star', position: 'bottom-right', x: 90, y: 92, rotation: 345, color: '#facc15', texture: 'sparkle', size: 'sm' },
       ],
     },
   },
@@ -104,6 +120,7 @@ const STARTER_PRESETS: Array<{ label: string; config: CustomFrameConfig }> = [
 export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
   currentUser,
   onSaveCustomFrame,
+  onPublishToMarket,
   onSignInPrompt,
 }) => {
   const [config, setConfig] = useState<CustomFrameConfig>(() => {
@@ -111,11 +128,16 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
     return parsed || { ...DEFAULT_CUSTOM_FRAME, items: [] };
   });
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [newDecorType, setNewDecorType] = useState<FrameDecorType>('star');
+  const [newDecorType, setNewDecorType] = useState<FrameDecorType>('triangle');
   const [newDecorEmoji, setNewDecorEmoji] = useState('🔥');
   const [customEmojiInput, setCustomEmojiInput] = useState('');
+  const [marketPrice, setMarketPrice] = useState('50');
   const [saving, setSaving] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const stageRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const parsed = parseCustomFrame(currentUser?.customFrameJson);
@@ -136,10 +158,16 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
     const usedPositions = new Set(config.items.map((it) => it.position));
     const freePos: FrameDecorPosition =
       FRAME_POSITIONS.find((p) => !usedPositions.has(p.id))?.id || 'top-right';
+    const coords = POSITION_PRESET_COORDS[freePos];
     const nextItem: FrameDecorItem = {
       id: `f${Date.now().toString(36).slice(-5)}${Math.floor(Math.random() * 90)}`,
       type,
       position: freePos,
+      x: coords.x,
+      y: coords.y,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
       color: config.borderColor === '#ffffff' ? '#f97316' : config.borderColor,
       texture: config.texture === 'solid' ? 'shiny' : config.texture,
       ...(type === 'emoji' ? { emoji: emoji || newDecorEmoji || '🔥' } : {}),
@@ -163,6 +191,19 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
     if (selectedItemId === id) setSelectedItemId(null);
   };
 
+  // Drag-and-drop with finger or mouse directly on the 176x176 preview box
+  const updateDragCoords = (clientX: number, clientY: number, itemId: string) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const xPct = Math.round(Math.max(-22, Math.min(122, ((clientX - rect.left) / rect.width) * 100)));
+    const yPct = Math.round(Math.max(-22, Math.min(122, ((clientY - rect.top) / rect.height) * 100)));
+    setConfig((prev) => ({
+      ...prev,
+      items: prev.items.map((it) => (it.id === itemId ? { ...it, x: xPct, y: yPct } : it)),
+    }));
+  };
+
   const handleSave = async () => {
     if (!currentUser) {
       onSignInPrompt();
@@ -175,7 +216,7 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
       await onSaveCustomFrame(json, true);
       setFeedback({
         type: 'ok',
-        text: 'Рамка сохранена и надета на ваш аватар! Теперь её видят все игроки в тир-листе, чате и дуэлях.',
+        text: 'Рамка сохранена и надета на ваш аватар! Теперь её видят все игроки.',
       });
     } catch (err) {
       setFeedback({
@@ -187,6 +228,37 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
     }
   };
 
+  const handlePublish = async () => {
+    if (!currentUser) {
+      onSignInPrompt();
+      return;
+    }
+    const cleanPrice = Math.max(0, Math.min(10000, Math.floor(Number(marketPrice) || 0)));
+    setPublishing(true);
+    setFeedback(null);
+    try {
+      const json = serializeCustomFrame(config);
+      await onPublishToMarket({
+        name: (config.name || 'Моя рамка').trim().slice(0, 32),
+        price: cleanPrice,
+        frameJson: json,
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Рамка «${config.name || 'Моя рамка'}» выложена в «Общий магазин» за ${cleanPrice} NT!`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Не удалось опубликовать рамку.',
+      });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const selectedCoords = selectedItem ? getDecorCoords(selectedItem) : null;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -197,7 +269,7 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
             Создание рамок
           </h2>
           <p className="text-xs text-[var(--nr-text-muted)]">
-            Начни со стандартной пустой рамки со своей аватаркой: выбери цвет, текстуру (например, блестящий оранжевый или светящийся лёд), а затем добавь фигуры и смайлики.
+            Перетаскивай смайлики и фигуры пальцем прямо на предпросмотре, меняй ось (например, переверни треугольник вниз), настраивай вращение и выкладывай рамку в «Общий магазин» со своей ценой.
           </p>
         </div>
         <button
@@ -237,17 +309,78 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Live Preview & Save */}
-        <div className="lg:col-span-5 nr-panel-glow rounded-2xl p-6 space-y-6 lg:sticky lg:top-20">
-          <div className="flex flex-col items-center justify-center gap-6 py-6 rounded-xl bg-black/45 border border-white/10">
-            <AvatarBox
-              src={avatarSrc}
-              alt={currentUser?.nickname || 'Аватар'}
-              frame="custom"
-              customFrame={config}
-              size="2xl"
-            />
-            <div className="text-center space-y-1">
+        {/* Left: Interactive Touch Drag Preview, Save & Publish to Market */}
+        <div className="lg:col-span-5 nr-panel-glow rounded-2xl p-6 space-y-5 lg:sticky lg:top-20">
+          <div className="flex flex-col items-center justify-center gap-5 py-10 px-4 rounded-xl bg-black/45 border border-white/10">
+            <div className="text-[11px] text-neutral-400 flex items-center gap-1.5">
+              <Move className="w-3.5 h-3.5 text-[var(--nr-accent-bright)]" />
+              Перетаскивай фигуры и смайлики пальцем или мышью
+            </div>
+
+            {/* Interactive overlay stage matching AvatarBox 2xl (w-44 h-44) */}
+            <div ref={stageRef} className="relative w-44 h-44 select-none">
+              <AvatarBox
+                src={avatarSrc}
+                alt={currentUser?.nickname || 'Аватар'}
+                frame="custom"
+                customFrame={config}
+                size="2xl"
+              />
+
+              {/* Invisible draggable hitboxes aligned with every decor item */}
+              {config.items.map((it) => {
+                const coords = getDecorCoords(it);
+                const isSelected = it.id === selectedItemId;
+                const isDragging = it.id === draggingId;
+                const hitSize = it.size === 'lg' ? 58 : it.size === 'sm' ? 40 : 48;
+
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    aria-label="Передвинуть элемент"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setSelectedItemId(it.id);
+                      setDraggingId(it.id);
+                      updateDragCoords(e.clientX, e.clientY, it.id);
+                    }}
+                    onPointerMove={(e) => {
+                      if (draggingId !== it.id) return;
+                      e.preventDefault();
+                      updateDragCoords(e.clientX, e.clientY, it.id);
+                    }}
+                    onPointerUp={(e) => {
+                      if (draggingId === it.id) {
+                        setDraggingId(null);
+                        try {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        } catch {
+                          // ignore if already released
+                        }
+                      }
+                    }}
+                    onPointerCancel={() => setDraggingId(null)}
+                    className={`absolute z-20 rounded-full touch-none cursor-grab active:cursor-grabbing transition-colors ${
+                      isSelected
+                        ? 'ring-2 ring-dashed ring-[var(--nr-accent-bright)] bg-white/10'
+                        : 'hover:ring-1 hover:ring-white/40'
+                    } ${isDragging ? 'ring-2 ring-white bg-white/15' : ''}`}
+                    style={{
+                      width: `${hitSize}px`,
+                      height: `${hitSize}px`,
+                      left: `${coords.x}%`,
+                      top: `${coords.y}%`,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="text-center space-y-0.5">
               <div className="text-base font-display font-bold text-white">
                 {currentUser?.nickname || 'Твой ник'}
               </div>
@@ -257,16 +390,16 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
             </div>
           </div>
 
-          {/* Preview in all real site sizes */}
+          {/* Preview in real site sizes */}
           <div className="space-y-2">
             <div className="text-xs text-neutral-400">Как смотрится в тир-листе, чате и шапке:</div>
             <div className="flex items-center justify-around py-3 px-2 rounded-xl bg-black/30 border border-white/5">
               <div className="flex flex-col items-center gap-1.5">
-                <AvatarBox src={avatarSrc} alt="Крупный" frame="custom" customFrame={config} size="lg" />
+                <AvatarBox src={avatarSrc} alt="Подиум" frame="custom" customFrame={config} size="lg" />
                 <span className="text-[11px] text-neutral-500">Подиум</span>
               </div>
               <div className="flex flex-col items-center gap-1.5">
-                <AvatarBox src={avatarSrc} alt="Средний" frame="custom" customFrame={config} size="md" />
+                <AvatarBox src={avatarSrc} alt="Профиль" frame="custom" customFrame={config} size="md" />
                 <span className="text-[11px] text-neutral-500">Профиль</span>
               </div>
               <div className="flex flex-col items-center gap-1.5">
@@ -288,11 +421,12 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
             </div>
           )}
 
+          {/* Save for self */}
           <button
             type="button"
             disabled={saving}
             onClick={handleSave}
-            className="nr-btn-primary w-full py-3 px-5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+            className="nr-btn-primary w-full py-2.5 px-5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {saving ? (
               <>
@@ -308,6 +442,41 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
               'Войти через Google, чтобы сохранить'
             )}
           </button>
+
+          {/* Price & Publish to Community Market */}
+          <div className="pt-4 border-t border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-white flex items-center gap-1.5">
+                <Store className="w-4 h-4 text-amber-300" />
+                Цена для «Общего магазина»
+              </span>
+              <span className="text-neutral-400">0 – 10 000 NT</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                value={marketPrice}
+                onChange={(e) => setMarketPrice(e.target.value)}
+                placeholder="Цена в NT"
+                className="w-28 px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs font-mono-num text-white focus:outline-none focus:border-amber-400"
+              />
+              <button
+                type="button"
+                disabled={publishing}
+                onClick={handlePublish}
+                className="flex-1 py-2 px-3 rounded-lg border border-amber-400/50 bg-amber-500/20 hover:bg-amber-500/30 text-xs font-semibold text-amber-100 flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              >
+                {publishing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Store className="w-3.5 h-3.5" />
+                )}
+                Выложить в магазин
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Right: Controls */}
@@ -511,13 +680,13 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
             </div>
           </section>
 
-          {/* Step 3: Customize added shapes */}
+          {/* Step 3: Customize added shapes (drag coordinates, axis flip, rotation, color, texture) */}
           <section className="nr-panel rounded-2xl p-5 space-y-4">
-            <h3 className="text-base font-display font-bold">3. Настройка добавленных элементов</h3>
+            <h3 className="text-base font-display font-bold">3. Настройка элементов (позиция, ось, вращение)</h3>
 
             {config.items.length === 0 ? (
               <p className="text-xs text-neutral-400">
-                Сейчас у тебя чистая стандартная рамка. Добавь фигуру или смайлик выше — здесь можно будет менять её цвет, текстуру, размер и место!
+                Сейчас у тебя чистая стандартная рамка. Добавь фигуру или смайлик выше — перетаскивай её пальцем на аватарке, отражай по оси (например, чтобы треугольник смотрел вниз), вращай и меняй цвет/текстуру!
               </p>
             ) : (
               <>
@@ -563,20 +732,119 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
 
                 {selectedItem && (
                   <div className="pt-4 border-t border-white/10 space-y-4">
+                    {/* Axis flip & Rotation controls */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <div className="text-xs text-neutral-300">Ось / отражение фигуры</div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => updateSelectedItem({ flipY: !selectedItem.flipY })}
+                            className={`flex-1 px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 ${
+                              selectedItem.flipY
+                                ? 'border-[var(--nr-accent-bright)] bg-[var(--nr-accent-soft)] text-white'
+                                : 'border-white/10 bg-black/35 text-neutral-300 hover:text-white'
+                            }`}
+                          >
+                            <FlipVertical2 className="w-3.5 h-3.5" />
+                            Отразить ↕
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateSelectedItem({ flipX: !selectedItem.flipX })}
+                            className={`flex-1 px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 ${
+                              selectedItem.flipX
+                                ? 'border-[var(--nr-accent-bright)] bg-[var(--nr-accent-soft)] text-white'
+                                : 'border-white/10 bg-black/35 text-neutral-300 hover:text-white'
+                            }`}
+                          >
+                            <FlipHorizontal2 className="w-3.5 h-3.5" />
+                            Отразить ↔
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-neutral-400">
+                          Нажми «Отразить ↕», чтобы треугольник смотрел вниз.
+                        </p>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs text-neutral-300">
+                          <span>Вращение</span>
+                          <span className="font-mono-num text-white">{selectedItem.rotation || 0}°</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={360}
+                          step={5}
+                          value={selectedItem.rotation || 0}
+                          onChange={(e) => updateSelectedItem({ rotation: Number(e.target.value) })}
+                          className="w-full accent-[var(--nr-accent-bright)]"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedItem({
+                                rotation: (((selectedItem.rotation || 0) - 15) + 360) % 360,
+                              })
+                            }
+                            className="px-2 py-1 rounded-md border border-white/10 bg-black/35 text-[11px] text-neutral-200 hover:text-white flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            −15°
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedItem({
+                                rotation: ((selectedItem.rotation || 0) + 15) % 360,
+                              })
+                            }
+                            className="px-2 py-1 rounded-md border border-white/10 bg-black/35 text-[11px] text-neutral-200 hover:text-white flex items-center gap-1"
+                          >
+                            <RotateCw className="w-3 h-3" />
+                            +15°
+                          </button>
+                          {[0, 90, 180, 270].map((deg) => (
+                            <button
+                              key={deg}
+                              type="button"
+                              onClick={() => updateSelectedItem({ rotation: deg })}
+                              className={`px-2 py-1 rounded-md border text-[11px] font-mono-num ${
+                                (selectedItem.rotation || 0) === deg
+                                  ? 'border-[var(--nr-accent-bright)] bg-[var(--nr-accent-soft)] text-white'
+                                  : 'border-white/10 bg-black/35 text-neutral-300 hover:text-white'
+                              }`}
+                            >
+                              {deg}°
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Position quick presets + exact drag coordinates */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1.5">
-                        <div className="text-xs text-neutral-300">Позиция на рамке</div>
+                        <div className="flex items-center justify-between text-xs text-neutral-300">
+                          <span>Быстрое место</span>
+                          {selectedCoords && (
+                            <span className="font-mono-num text-[11px] text-neutral-400">
+                              X: {Math.round(selectedCoords.x)}% · Y: {Math.round(selectedCoords.y)}%
+                            </span>
+                          )}
+                        </div>
                         <div className="grid grid-cols-4 gap-1.5">
                           {FRAME_POSITIONS.map((p) => (
                             <button
                               key={p.id}
                               type="button"
-                              onClick={() => updateSelectedItem({ position: p.id })}
-                              className={`px-2 py-1.5 rounded-md border text-[11px] font-medium ${
-                                selectedItem.position === p.id
-                                  ? 'border-[var(--nr-accent-bright)] bg-[var(--nr-accent-soft)] text-white'
-                                  : 'border-white/10 bg-black/35 text-neutral-300 hover:text-white'
-                              }`}
+                              onClick={() => {
+                                const c = POSITION_PRESET_COORDS[p.id];
+                                updateSelectedItem({ position: p.id, x: c.x, y: c.y });
+                              }}
+                              className="px-2 py-1.5 rounded-md border border-white/10 bg-black/35 text-[11px] font-medium text-neutral-300 hover:text-white hover:border-[var(--nr-accent-bright)]"
                             >
                               {p.label}
                             </button>

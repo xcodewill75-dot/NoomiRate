@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Crown, Flame, Search, Swords, Trophy } from 'lucide-react';
+import { Award, Crown, Flame, Medal, Search, Swords, Trophy } from 'lucide-react';
 import {
   HERO_BANNER_URL,
   NOOMIFROZ_BG_URL,
   SKIN_CATALOG,
+  getCurrentWeekInfo,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
   getRoleLabel,
@@ -11,14 +12,31 @@ import {
   parseCustomFrame,
   type PlayerProfile,
   type ThemeId,
+  type WeeklyAward,
 } from '../types/noomi';
 import { AvatarBox } from './AvatarBox';
 import { VerifiedBadge } from './VerifiedBadge';
+
+function MedalChips({ player }: { player: PlayerProfile }) {
+  const g = player.medalsGold || 0;
+  const s = player.medalsSilver || 0;
+  const b = player.medalsBronze || 0;
+  if (g === 0 && s === 0 && b === 0) return null;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-num">
+      {g > 0 && <span className="text-yellow-300" title="Золотые медали (1 место недели)">🥇{g}</span>}
+      {s > 0 && <span className="text-slate-200" title="Серебряные медали (2 место недели)">🥈{s}</span>}
+      {b > 0 && <span className="text-amber-500" title="Бронзовые медали (3 место недели)">🥉{b}</span>}
+    </span>
+  );
+}
 
 interface TierListViewProps {
   players: PlayerProfile[];
   currentUser: PlayerProfile | null;
   activeTheme: ThemeId;
+  weeklyAwards: WeeklyAward[];
+  onAwardWeeklyMedals?: (weekKey: string, weekLabel: string) => Promise<void>;
   onChallengePlayer: (opponent: PlayerProfile) => void;
   onOpenSubmitTrick: () => void;
   onInspectPlayer: (player: PlayerProfile) => void;
@@ -46,6 +64,8 @@ export const TierListView: React.FC<TierListViewProps> = ({
   players,
   currentUser,
   activeTheme,
+  weeklyAwards,
+  onAwardWeeklyMedals,
   onChallengePlayer,
   onOpenSubmitTrick,
   onInspectPlayer,
@@ -53,6 +73,9 @@ export const TierListView: React.FC<TierListViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'staff' | 'players'>('all');
+  const [awarding, setAwarding] = useState(false);
+  const weekInfo = useMemo(() => getCurrentWeekInfo(), []);
+  const currentWeekAwarded = weeklyAwards.some((w) => w.id === weekInfo.weekKey);
 
   const sorted = useMemo(() => {
     return [...players].sort((a, b) => {
@@ -215,8 +238,9 @@ export const TierListView: React.FC<TierListViewProps> = ({
                           )}
                           <span>{eloInfo.label}</span>
                         </div>
-                        <div className="text-xs font-mono-num text-neutral-300">
-                          {eloInfo.clampedElo} эло · {player.tokens} NT
+                        <div className="text-xs font-mono-num text-neutral-300 flex flex-wrap items-center gap-2">
+                          <span>{eloInfo.clampedElo} эло · {player.tokens} NT</span>
+                          <MedalChips player={player} />
                         </div>
                       </div>
                     </div>
@@ -253,6 +277,67 @@ export const TierListView: React.FC<TierListViewProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+      </section>
+
+      {/* Weekly Podium Medals Strip */}
+      <section className="nr-panel rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h3 className="text-base font-display font-bold flex items-center gap-2">
+              <Medal className="w-5 h-5 text-yellow-300" />
+              Еженедельные медали за 1, 2 и 3 места
+            </h3>
+            <p className="text-xs text-[var(--nr-text-muted)]">
+              Текущая неделя: {weekInfo.weekLabel} · следующая раздача через {weekInfo.daysUntilNext} дн.
+              (🥇 1 место, 🥈 2 место, 🥉 3 место)
+            </p>
+          </div>
+          {currentUser?.role === 'super_admin' && onAwardWeeklyMedals && (
+            <button
+              type="button"
+              disabled={awarding || currentWeekAwarded || sorted.length === 0}
+              onClick={async () => {
+                setAwarding(true);
+                try {
+                  await onAwardWeeklyMedals(weekInfo.weekKey, weekInfo.weekLabel);
+                } finally {
+                  setAwarding(false);
+                }
+              }}
+              className="px-3.5 py-2 rounded-lg border border-yellow-400/50 bg-yellow-500/15 hover:bg-yellow-500/25 text-xs font-semibold text-yellow-200 disabled:opacity-50 whitespace-nowrap"
+            >
+              {currentWeekAwarded ? 'За эту неделю уже выдано' : 'Выдать медали недели сейчас'}
+            </button>
+          )}
+        </div>
+
+        {weeklyAwards.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-white/10">
+            {weeklyAwards.slice(0, 6).map((w) => (
+              <div key={w.id} className="rounded-xl bg-black/35 border border-white/10 p-3 text-xs space-y-1">
+                <div className="font-semibold text-neutral-300">{w.weekLabel}</div>
+                {w.firstName && (
+                  <div className="flex justify-between gap-2">
+                    <span className="truncate text-yellow-200">🥇 {w.firstName}</span>
+                    <span className="font-mono-num text-neutral-400">{w.firstPoints} б.</span>
+                  </div>
+                )}
+                {w.secondName && (
+                  <div className="flex justify-between gap-2">
+                    <span className="truncate text-slate-200">🥈 {w.secondName}</span>
+                    <span className="font-mono-num text-neutral-400">{w.secondPoints} б.</span>
+                  </div>
+                )}
+                {w.thirdName && (
+                  <div className="flex justify-between gap-2">
+                    <span className="truncate text-amber-400">🥉 {w.thirdName}</span>
+                    <span className="font-mono-num text-neutral-400">{w.thirdPoints} б.</span>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </section>
@@ -354,9 +439,12 @@ export const TierListView: React.FC<TierListViewProps> = ({
                                   <VerifiedBadge color={player.verifiedColor || 'blue'} size="xs" />
                                 )}
                               </div>
-                              <div className="text-xs text-neutral-400 truncate">
-                                {player.customTag ? `${player.customTag} · ` : ''}
-                                {getRoleLabel(player.role)}
+                              <div className="text-xs text-neutral-400 truncate flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  {player.customTag ? `${player.customTag} · ` : ''}
+                                  {getRoleLabel(player.role)}
+                                </span>
+                                <MedalChips player={player} />
                               </div>
                             </div>
                           </div>

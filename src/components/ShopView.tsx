@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Coins, Lock, ShoppingBag, Sparkles } from 'lucide-react';
+import { Check, Coins, Lock, ShoppingBag, Sparkles, Store, Trash2 } from 'lucide-react';
 import {
   FRAME_CATALOG,
   SKIN_CATALOG,
@@ -7,6 +7,7 @@ import {
   isSkinUnlockedForPlayer,
   parseCustomFrame,
   type FrameId,
+  type MarketFrame,
   type PlayerProfile,
   type SkinId,
 } from '../types/noomi';
@@ -14,24 +15,32 @@ import { AvatarBox } from './AvatarBox';
 
 interface ShopViewProps {
   currentUser: PlayerProfile | null;
+  marketFrames: MarketFrame[];
   onBuyFrame: (frameId: FrameId, price: number) => Promise<void>;
   onEquipFrame: (frameId: FrameId) => Promise<void>;
   onBuySkin: (skinId: SkinId, price: number) => Promise<void>;
   onEquipSkin: (skinId: SkinId) => Promise<void>;
+  onBuyMarketFrame: (item: MarketFrame) => Promise<void>;
+  onEquipMarketFrame: (item: MarketFrame) => Promise<void>;
+  onDeleteMarketFrame: (item: MarketFrame) => Promise<void>;
   onOpenFrameCreator?: () => void;
   onSignInPrompt: () => void;
 }
 
 export const ShopView: React.FC<ShopViewProps> = ({
   currentUser,
+  marketFrames,
   onBuyFrame,
   onEquipFrame,
   onBuySkin,
   onEquipSkin,
+  onBuyMarketFrame,
+  onEquipMarketFrame,
+  onDeleteMarketFrame,
   onOpenFrameCreator,
   onSignInPrompt,
 }) => {
-  const [section, setSection] = useState<'skins' | 'frames'>('skins');
+  const [section, setSection] = useState<'skins' | 'frames' | 'community'>('skins');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -112,7 +121,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--nr-surface)] border border-white/10 w-fit">
+      <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[var(--nr-surface)] border border-white/10 w-fit">
         <button
           type="button"
           onClick={() => setSection('skins')}
@@ -131,6 +140,16 @@ export const ShopView: React.FC<ShopViewProps> = ({
         >
           Рамки аватара ({FRAME_CATALOG.length})
         </button>
+        <button
+          type="button"
+          onClick={() => setSection('community')}
+          className={`px-4 py-2 rounded-md text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
+            section === 'community' ? 'bg-[var(--nr-accent)] text-white' : 'text-neutral-400 hover:text-white'
+          }`}
+        >
+          <Store className="w-3.5 h-3.5" />
+          Общий магазин ({marketFrames.length})
+        </button>
       </div>
 
       {msg && (
@@ -145,7 +164,154 @@ export const ShopView: React.FC<ShopViewProps> = ({
         </div>
       )}
 
-      {section === 'skins' ? (
+      {section === 'community' ? (
+        <div className="space-y-5">
+          <div className="nr-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-display font-bold flex items-center gap-2">
+                <Store className="w-5 h-5 text-amber-300" />
+                Общий магазин рамок от игроков
+              </h3>
+              <p className="text-xs text-[var(--nr-text-muted)] mt-0.5">
+                Покупай рамки, созданные другими участниками, или создай свою и выложи её с любой ценой.
+              </p>
+            </div>
+            {onOpenFrameCreator && (
+              <button
+                type="button"
+                onClick={onOpenFrameCreator}
+                className="nr-btn-primary px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap"
+              >
+                Создать и выложить рамку
+              </button>
+            )}
+          </div>
+
+          {marketFrames.length === 0 ? (
+            <div className="nr-panel rounded-2xl p-10 text-center space-y-3">
+              <Store className="w-8 h-8 mx-auto text-neutral-500" />
+              <div className="text-sm font-semibold text-neutral-200">Общий магазин пока пуст</div>
+              <p className="text-xs text-neutral-400 max-w-md mx-auto">
+                Зайди во вкладку «Создание рамок», собери свой дизайн, укажи цену и нажми «Выложить в магазин»!
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {marketFrames.map((item) => {
+                const parsed = parseCustomFrame(item.frameJson);
+                const isCreator = currentUser?.uid === item.creatorUid;
+                const canDelete = isCreator || isSuper || currentUser?.role === 'admin';
+                const alreadyOwned =
+                  isCreator ||
+                  isSuper ||
+                  (currentUser?.ownedFrames.includes(`mkt_${item.id}` as FrameId) ?? false);
+                const canAfford = tokens >= item.price;
+
+                return (
+                  <div key={item.id} className="nr-panel rounded-2xl p-5 flex flex-col justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                      <AvatarBox
+                        src={currentUser?.avatarUrl || item.creatorAvatar}
+                        alt={item.name}
+                        frame="custom"
+                        customFrame={parsed}
+                        size="lg"
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-[11px] text-amber-300 font-medium">
+                          От: {item.creatorName}
+                        </div>
+                        <h3 className="font-display font-bold text-base truncate">{item.name}</h3>
+                        <div className="text-xs text-neutral-400 font-mono-num">
+                          Куплено: {item.purchases}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/10">
+                      <span className="text-xs font-mono-num text-amber-300 font-semibold">
+                        {item.price === 0 ? 'Бесплатно' : `${item.price} NT`}
+                      </span>
+
+                      <div className="flex items-center gap-1.5">
+                        {canDelete && (
+                          <button
+                            type="button"
+                            title="Удалить из магазина"
+                            disabled={busyId === item.id}
+                            onClick={async () => {
+                              setBusyId(item.id);
+                              try {
+                                await onDeleteMarketFrame(item);
+                                setMsg({ type: 'ok', text: `Рамка «${item.name}» удалена из общего магазина.` });
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="p-2 rounded-lg border border-white/10 text-neutral-400 hover:text-red-400 hover:border-red-400/40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        {alreadyOwned || item.price === 0 ? (
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={async () => {
+                              if (!currentUser) {
+                                onSignInPrompt();
+                                return;
+                              }
+                              setBusyId(item.id);
+                              setMsg(null);
+                              try {
+                                await onEquipMarketFrame(item);
+                                setMsg({ type: 'ok', text: `Рамка «${item.name}» надета на ваш профиль!` });
+                              } catch (err) {
+                                setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Ошибка.' });
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="px-3.5 py-2 rounded-lg border border-white/15 bg-black/40 text-xs font-semibold text-white hover:border-[var(--nr-accent-bright)] whitespace-nowrap"
+                          >
+                            {item.price === 0 && !alreadyOwned ? 'Забрать и надеть' : 'Надеть'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId === item.id || (!canAfford && Boolean(currentUser))}
+                            onClick={async () => {
+                              if (!currentUser) {
+                                onSignInPrompt();
+                                return;
+                              }
+                              setBusyId(item.id);
+                              setMsg(null);
+                              try {
+                                await onBuyMarketFrame(item);
+                                setMsg({ type: 'ok', text: `Вы купили и надели рамку «${item.name}»!` });
+                              } catch (err) {
+                                setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Ошибка покупки.' });
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="nr-btn-primary px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                          >
+                            Купить ({item.price} NT)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : section === 'skins' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {SKIN_CATALOG.map((skin) => {
             const owned = isSkinUnlockedForPlayer(skin, currentUser);

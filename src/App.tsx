@@ -35,6 +35,7 @@ import {
   calculateNoomiTokens,
   canManageDuelsAndMail,
   canReviewTricks,
+  getCurrentWeekInfo,
   getDefaultFrameForPlayer,
   isNewYearThemeAvailable,
   normalizeTrickName,
@@ -45,6 +46,7 @@ import {
   type Duel,
   type FrameId,
   type KeyRequest,
+  type MarketFrame,
   type PlayerProfile,
   type SkinId,
   type ThemeId,
@@ -52,6 +54,7 @@ import {
   type TrickTemplate,
   type UserRole,
   type VerifiedBadgeColor,
+  type WeeklyAward,
 } from './types/noomi';
 import { AvatarBox } from './components/AvatarBox';
 import { SnowOverlay } from './components/SnowOverlay';
@@ -107,6 +110,9 @@ export default function App() {
   const [templates, setTemplates] = useState<TrickTemplate[]>([]);
   const [duels, setDuels] = useState<Duel[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [marketFrames, setMarketFrames] = useState<MarketFrame[]>([]);
+  const [weeklyAwards, setWeeklyAwards] = useState<WeeklyAward[]>([]);
+  const [weeklyAwardsLoaded, setWeeklyAwardsLoaded] = useState(false);
 
   // Auth-gated Firestore collections
   const [keyRequests, setKeyRequests] = useState<KeyRequest[]>([]);
@@ -115,6 +121,7 @@ export default function App() {
 
   const seenNotifIds = useRef<Set<string>>(new Set());
   const initialNotifLoad = useRef(true);
+  const autoAwardAttempted = useRef(false);
 
   const showToast = useCallback((title: string, body: string, durationMs = 5000) => {
     setToast({ title, body });
@@ -264,12 +271,40 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'chatMessages'),
     );
 
+    const qMarket = query(collection(db, 'marketFrames'), orderBy('createdAt', 'desc'), limit(80));
+    const unsubMarket = onSnapshot(
+      qMarket,
+      (snap) => {
+        setMarketFrames(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketFrame, 'id'>) })),
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'marketFrames'),
+    );
+
+    const qWeekly = query(collection(db, 'weeklyAwards'), orderBy('createdAt', 'desc'), limit(24));
+    const unsubWeekly = onSnapshot(
+      qWeekly,
+      (snap) => {
+        setWeeklyAwards(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyAward, 'id'>) })),
+        );
+        setWeeklyAwardsLoaded(true);
+      },
+      (err) => {
+        setWeeklyAwardsLoaded(true);
+        handleFirestoreError(err, OperationType.LIST, 'weeklyAwards');
+      },
+    );
+
     return () => {
       unsubPlayers();
       unsubTricks();
       unsubTpl();
       unsubDuels();
       unsubChat();
+      unsubMarket();
+      unsubWeekly();
     };
   }, []);
 
@@ -1025,7 +1060,7 @@ export default function App() {
     if (!currentUser) return;
     try {
       await updateDoc(doc(db, 'players', currentUser.uid), {
-        customFrameJson: json.slice(0, 2000),
+        customFrameJson: json.slice(0, 3000),
         ...(equipNow ? { activeFrame: 'custom' as FrameId } : {}),
         updatedAt: serverTimestamp(),
       });
@@ -1033,6 +1068,183 @@ export default function App() {
       handleFirestoreError(err, OperationType.UPDATE, 'players');
     }
   };
+
+  const handlePublishMarketFrame = async (payload: {
+    name: string;
+    price: number;
+    frameJson: string;
+  }) => {
+    if (!currentUser) throw new Error('Войдите через Google.');
+    const cleanPrice = Math.max(0, Math.min(10000, Math.floor(payload.price || 0)));
+    const cleanName = (payload.name || 'Моя рамка').trim().slice(0, 32) || 'Моя рамка';
+    const cleanJson = payload.frameJson.slice(0, 3000);
+    try {
+      await addDoc(collection(db, 'marketFrames'), {
+        name: cleanName,
+        creatorUid: currentUser.uid,
+        creatorName: currentUser.nickname.slice(0, 40),
+        creatorAvatar: currentUser.avatarUrl.slice(0, 500),
+        price: cleanPrice,
+        frameJson: cleanJson,
+        purchases: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        'Рамка в Общем магазине!',
+        `«${cleanName}» опубликована за ${cleanPrice} NT.`,
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'marketFrames');
+    }
+  };
+
+  const handleEquipMarketFrame = async (item: MarketFrame) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        customFrameJson: item.frameJson.slice(0, 3000),
+        activeFrame: 'custom' as FrameId,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleBuyMarketFrame = async (item: MarketFrame) => {
+    if (!currentUser) return;
+    const price = Math.max(0, Math.floor(item.price || 0));
+    if (price === 0) {
+      await handleEquipMarketFrame(item);
+      return;
+    }
+    if (currentUser.tokens < price) {
+      throw new Error('Недостаточно NoomiTokens.');
+    }
+    const marketKey = `mkt_${item.id}`;
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        tokens: currentUser.tokens - price,
+        ownedFrames: Array.from(new Set([...currentUser.ownedFrames, marketKey])).slice(0, 50),
+        customFrameJson: item.frameJson.slice(0, 3000),
+        activeFrame: 'custom' as FrameId,
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'marketFrames', item.id), {
+        purchases: Math.min(1000000, (item.purchases || 0) + 1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
+      if (item.creatorUid !== currentUser.uid) {
+        await pushNotification(
+          item.creatorUid,
+          'Вашу рамку купили!',
+          `${currentUser.nickname} купил рамку «${item.name}» (${price} NT).`,
+          'gift',
+        );
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleDeleteMarketFrame = async (item: MarketFrame) => {
+    if (!currentUser) return;
+    try {
+      await deleteDoc(doc(db, 'marketFrames', item.id));
+      showToast('Рамка удалена', `«${item.name}» убрана из Общего магазина.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'marketFrames');
+    }
+  };
+
+  const handleAwardWeeklyMedals = useCallback(
+    async (weekKey: string, weekLabel: string, silentIfExists = false) => {
+      if (!currentUser || currentUser.role !== 'super_admin') return;
+      if (weeklyAwards.some((w) => w.id === weekKey)) {
+        if (!silentIfExists) {
+          showToast('Медали уже выданы', `За неделю ${weekLabel} медали уже были начислены.`);
+        }
+        return;
+      }
+      const ranked = [...players].sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+        if (b.elo !== a.elo) return b.elo - a.elo;
+        return a.nickname.localeCompare(b.nickname, 'ru');
+      });
+      if (ranked.length === 0) return;
+
+      const p1 = ranked[0] || null;
+      const p2 = ranked[1] || null;
+      const p3 = ranked[2] || null;
+
+      try {
+        await setDoc(doc(db, 'weeklyAwards', weekKey), {
+          weekLabel: weekLabel.slice(0, 64),
+          firstUid: p1?.uid || '',
+          firstName: (p1?.nickname || '').slice(0, 40),
+          firstPoints: p1 ? Math.max(0, Math.floor(p1.points)) : 0,
+          secondUid: p2?.uid || '',
+          secondName: (p2?.nickname || '').slice(0, 40),
+          secondPoints: p2 ? Math.max(0, Math.floor(p2.points)) : 0,
+          thirdUid: p3?.uid || '',
+          thirdName: (p3?.nickname || '').slice(0, 40),
+          thirdPoints: p3 ? Math.max(0, Math.floor(p3.points)) : 0,
+          awardedByName: currentUser.nickname.slice(0, 40),
+          createdAt: serverTimestamp(),
+        });
+
+        const winners: Array<{ player: PlayerProfile | null; field: 'medalsGold' | 'medalsSilver' | 'medalsBronze'; label: string }> = [
+          { player: p1, field: 'medalsGold', label: '1 место 🥇 (золотая медаль)' },
+          { player: p2, field: 'medalsSilver', label: '2 место 🥈 (серебряная медаль)' },
+          { player: p3, field: 'medalsBronze', label: '3 место 🥉 (бронзовая медаль)' },
+        ];
+
+        for (const w of winners) {
+          if (!w.player) continue;
+          const prevCount = w.player[w.field] || 0;
+          await updateDoc(doc(db, 'players', w.player.uid), {
+            [w.field]: Math.min(10000, prevCount + 1),
+            updatedAt: serverTimestamp(),
+          });
+          await pushNotification(
+            w.player.uid,
+            `Еженедельная медаль: ${w.label}`,
+            `Поздравляем! Вы заняли ${w.label} за неделю ${weekLabel}.`,
+            'medal',
+          );
+        }
+
+        showToast(
+          'Медали недели выданы!',
+          `Награды за ${weekLabel} начислены топ-3 игрокам.`,
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'weeklyAwards');
+      }
+    },
+    [currentUser, players, weeklyAwards, showToast],
+  );
+
+  // Automatically award previous week's podium medals once when Head Admin opens the app
+  useEffect(() => {
+    if (
+      autoAwardAttempted.current ||
+      !currentUser ||
+      currentUser.role !== 'super_admin' ||
+      !weeklyAwardsLoaded ||
+      players.length === 0
+    ) {
+      return;
+    }
+    const info = getCurrentWeekInfo();
+    if (weeklyAwards.some((w) => w.id === info.prevWeekKey)) {
+      autoAwardAttempted.current = true;
+      return;
+    }
+    autoAwardAttempted.current = true;
+    void handleAwardWeeklyMedals(info.prevWeekKey, info.prevWeekLabel, true);
+  }, [currentUser, weeklyAwardsLoaded, weeklyAwards, players, handleAwardWeeklyMedals]);
 
   const handleAdjustTokens = async (target: PlayerProfile, delta: number) => {
     if (!currentUser || currentUser.role !== 'super_admin') return;
@@ -1410,6 +1622,12 @@ export default function App() {
             players={players}
             currentUser={currentUser}
             activeTheme={activeTheme}
+            weeklyAwards={weeklyAwards}
+            onAwardWeeklyMedals={
+              currentUser?.role === 'super_admin'
+                ? (wk, wl) => handleAwardWeeklyMedals(wk, wl, false)
+                : undefined
+            }
             onChallengePlayer={(op) => {
               setDuelOpponent(op);
               setView('duels');
@@ -1452,10 +1670,14 @@ export default function App() {
         {view === 'shop' && (
           <ShopView
             currentUser={currentUser}
+            marketFrames={marketFrames}
             onBuyFrame={handleBuyFrame}
             onEquipFrame={handleEquipFrame}
             onBuySkin={handleBuySkin}
             onEquipSkin={handleEquipSkin}
+            onBuyMarketFrame={handleBuyMarketFrame}
+            onEquipMarketFrame={handleEquipMarketFrame}
+            onDeleteMarketFrame={handleDeleteMarketFrame}
             onOpenFrameCreator={() => setView('framecreator')}
             onSignInPrompt={handleGoogleSignIn}
           />
@@ -1465,6 +1687,7 @@ export default function App() {
           <FrameCreatorView
             currentUser={currentUser}
             onSaveCustomFrame={handleSaveCustomFrame}
+            onPublishToMarket={handlePublishMarketFrame}
             onSignInPrompt={handleGoogleSignIn}
           />
         )}

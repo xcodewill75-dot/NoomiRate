@@ -121,6 +121,15 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
           </div>
         </div>
 
+        <div className="flex items-center justify-between text-xs px-3 py-2.5 rounded-xl bg-black/35 border border-white/10">
+          <span className="text-neutral-300 font-medium">Медали недели</span>
+          <span className="flex items-center gap-3 font-mono-num font-bold">
+            <span className="text-yellow-300">🥇 {player.medalsGold || 0}</span>
+            <span className="text-slate-200">🥈 {player.medalsSilver || 0}</span>
+            <span className="text-amber-500">🥉 {player.medalsBronze || 0}</span>
+          </span>
+        </div>
+
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
