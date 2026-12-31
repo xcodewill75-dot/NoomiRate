@@ -11,8 +11,11 @@ import { formatShortTime, uploadMediaFile } from '../lib/upload';
 import { AvatarBox } from './AvatarBox';
 import { MediaPlayer } from './MediaPlayer';
 
+import { VerifiedBadge } from './VerifiedBadge';
+
 interface ChatViewProps {
   currentUser: PlayerProfile | null;
+  players: PlayerProfile[];
   messages: ChatMessage[];
   onSendMessage: (payload: {
     text: string;
@@ -29,6 +32,7 @@ const QUICK_EMOJIS = ['🔥', '🧊', '🏆', '👑', '⚡', '🎯', '👏', '�
 
 export const ChatView: React.FC<ChatViewProps> = ({
   currentUser,
+  players,
   messages,
   onSendMessage,
   onDeleteMessage,
@@ -120,6 +124,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           messages.map((m) => {
             const isMine = currentUser?.uid === m.senderUid;
             const eloInfo = getNoomiFaceLevel(m.senderElo);
+            const liveSender = players.find((p) => p.uid === m.senderUid);
+            const isSuperSender = (liveSender?.role || m.senderRole) === 'super_admin';
 
             return (
               <div
@@ -134,7 +140,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 />
                 <div className={`max-w-[78%] space-y-1 ${isMine ? 'items-end flex flex-col' : ''}`}>
                   <div className={`flex flex-wrap items-center gap-1.5 text-xs ${isMine ? 'justify-end' : ''}`}>
-                    <span className="font-semibold text-white">{m.senderName}</span>
+                    <span className="font-semibold text-white inline-flex items-center gap-1">
+                      {m.senderName}
+                      {isSuperSender && (
+                        <VerifiedBadge color={liveSender?.verifiedColor || 'blue'} size="xs" />
+                      )}
+                    </span>
                     {m.senderTag && (
                       <span className="text-[var(--nr-accent-bright)]">{m.senderTag}</span>
                     )}

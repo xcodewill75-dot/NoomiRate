@@ -10,6 +10,7 @@ import {
 import { formatShortTime, uploadMediaFile } from '../lib/upload';
 import { AvatarBox } from './AvatarBox';
 import { MediaPlayer } from './MediaPlayer';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface DuelsViewProps {
   currentUser: PlayerProfile | null;
@@ -291,8 +292,11 @@ export const DuelsView: React.FC<DuelsViewProps> = ({
                                 size="sm"
                               />
                               <div className="min-w-0">
-                                <div className="font-semibold text-sm truncate flex items-center gap-1.5">
-                                  {side.name}
+                                <div className="font-semibold text-sm flex items-center gap-1.5 min-w-0">
+                                  <span className="truncate">{side.name}</span>
+                                  {side.player?.role === 'super_admin' && (
+                                    <VerifiedBadge color={side.player.verifiedColor || 'blue'} size="xs" />
+                                  )}
                                   {isWinner && <Trophy className="w-3.5 h-3.5 text-yellow-400 shrink-0" />}
                                 </div>
                                 <div className="text-xs text-neutral-400">{side.roleTag}</div>

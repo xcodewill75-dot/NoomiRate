@@ -3,13 +3,16 @@ import { Award, Crown, Flame, Search, Swords, Trophy } from 'lucide-react';
 import {
   HERO_BANNER_URL,
   NOOMIFROZ_BG_URL,
+  SKIN_CATALOG,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
   getRoleLabel,
+  isSkinUnlockedForPlayer,
   type PlayerProfile,
   type ThemeId,
 } from '../types/noomi';
 import { AvatarBox } from './AvatarBox';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface TierListViewProps {
   players: PlayerProfile[];
@@ -21,8 +24,15 @@ interface TierListViewProps {
   onSignInPrompt: () => void;
 }
 
+function canUseActiveSkin(player: PlayerProfile): boolean {
+  if (!player.activeSkin || player.activeSkin === 'default') return false;
+  const meta = SKIN_CATALOG.find((s) => s.id === player.activeSkin);
+  if (!meta) return false;
+  return isSkinUnlockedForPlayer(meta, player);
+}
+
 function getCardSkinClass(player: PlayerProfile, rank: number): string {
-  if (player.activeSkin && player.activeSkin !== 'default' && player.ownedSkins.includes(player.activeSkin)) {
+  if (canUseActiveSkin(player)) {
     return `skin-${player.activeSkin}`;
   }
   if (rank === 1) return 'skin-podium-1';
@@ -186,8 +196,11 @@ export const TierListView: React.FC<TierListViewProps> = ({
                         size="xl"
                       />
                       <div className="min-w-0 space-y-1">
-                        <h3 className="text-2xl font-display font-bold truncate">
-                          {player.nickname}
+                        <h3 className="text-2xl font-display font-bold flex items-center gap-1.5 min-w-0">
+                          <span className="truncate">{player.nickname}</span>
+                          {player.role === 'super_admin' && (
+                            <VerifiedBadge color={player.verifiedColor || 'blue'} size="md" />
+                          )}
                         </h3>
                         <div className="text-xs text-neutral-300 flex flex-wrap items-center gap-1.5">
                           {player.customTag && (
@@ -310,10 +323,7 @@ export const TierListView: React.FC<TierListViewProps> = ({
                   filteredList.map(({ player, rank }) => {
                     const eloInfo = getNoomiFaceLevel(player.elo);
                     const frame = getDefaultFrameForPlayer(player);
-                    const hasSkin =
-                      player.activeSkin &&
-                      player.activeSkin !== 'default' &&
-                      player.ownedSkins.includes(player.activeSkin);
+                    const hasSkin = canUseActiveSkin(player);
 
                     return (
                       <tr
@@ -335,8 +345,11 @@ export const TierListView: React.FC<TierListViewProps> = ({
                               size="sm"
                             />
                             <div className="min-w-0">
-                              <div className="font-semibold text-white truncate">
-                                {player.nickname}
+                              <div className="font-semibold text-white flex items-center gap-1.5 min-w-0">
+                                <span className="truncate">{player.nickname}</span>
+                                {player.role === 'super_admin' && (
+                                  <VerifiedBadge color={player.verifiedColor || 'blue'} size="xs" />
+                                )}
                               </div>
                               <div className="text-xs text-neutral-400 truncate">
                                 {player.customTag ? `${player.customTag} · ` : ''}

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Bot, Check, Gift, KeyRound, Loader2, Mail, Shield, Trash2, Users, X } from 'lucide-react';
 import {
   FRAME_CATALOG,
+  VERIFIED_BADGE_COLORS,
   calculateNoomiTokens,
   getDefaultFrameForPlayer,
   getRoleLabel,
@@ -12,10 +13,12 @@ import {
   type TrickSubmission,
   type TrickTemplate,
   type UserRole,
+  type VerifiedBadgeColor,
 } from '../types/noomi';
 import { formatShortTime } from '../lib/upload';
 import { AvatarBox } from './AvatarBox';
 import { MediaPlayer } from './MediaPlayer';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface AdminViewProps {
   currentUser: PlayerProfile;
@@ -33,6 +36,7 @@ interface AdminViewProps {
   onApproveKeyRequest: (req: KeyRequest) => Promise<string>;
   onRejectKeyRequest: (req: KeyRequest) => Promise<void>;
   onReplyMail: (mail: AdminMail, reply: string) => Promise<void>;
+  onChangeVerifiedColor: (color: VerifiedBadgeColor) => Promise<void>;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -51,6 +55,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onApproveKeyRequest,
   onRejectKeyRequest,
   onReplyMail,
+  onChangeVerifiedColor,
 }) => {
   const isSuper = currentUser.role === 'super_admin';
   const isFullAdmin = isSuper || currentUser.role === 'admin';
@@ -73,16 +78,65 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="nr-panel-glow rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-display font-bold flex items-center gap-2">
-            <Shield className="w-6 h-6 text-[var(--nr-accent-bright)]" />
-            Панель управления ({getRoleLabel(currentUser.role)})
-          </h2>
-          <p className="text-xs text-[var(--nr-text-muted)] mt-1">
-            Оценка трюков, обучение ИИ-судьи, назначение младших админов, подарки рамок, ключи и почта.
-          </p>
+      <div className="nr-panel-glow rounded-2xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-display font-bold flex items-center gap-2">
+              <Shield className="w-6 h-6 text-[var(--nr-accent-bright)]" />
+              <span>Панель управления ({getRoleLabel(currentUser.role)})</span>
+              {isSuper && (
+                <VerifiedBadge color={currentUser.verifiedColor || 'blue'} size="md" />
+              )}
+            </h2>
+            <p className="text-xs text-[var(--nr-text-muted)] mt-1">
+              Оценка трюков, обучение ИИ-судьи, назначение младших админов, подарки рамок, ключи и почта.
+            </p>
+          </div>
         </div>
+
+        {/* Head Admin Verified Checkmark Color Picker */}
+        {isSuper && (
+          <div className="pt-4 border-t border-white/10 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-white flex items-center gap-2">
+                <span>Цвет галочки главного админа:</span>
+                <span className="inline-flex items-center gap-1.5 text-neutral-300">
+                  {currentUser.nickname}
+                  <VerifiedBadge color={currentUser.verifiedColor || 'blue'} size="sm" />
+                </span>
+              </div>
+              <span className="text-[11px] text-neutral-400">
+                По умолчанию синяя — можно сменить на радужную и другие цвета
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {VERIFIED_BADGE_COLORS.map((opt) => {
+                const active = (currentUser.verifiedColor || 'blue') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={async () => {
+                      await onChangeVerifiedColor(opt.id);
+                      setStatusMsg(`Цвет галочки изменён на «${opt.label}».`);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                      active
+                        ? 'border-white bg-white/15 text-white'
+                        : 'border-white/10 bg-black/35 text-neutral-300 hover:border-white/35 hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0 border border-white/25"
+                      style={{ background: opt.swatch }}
+                    />
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Tabs */}
@@ -282,7 +336,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           size="sm"
                         />
                         <div>
-                          <div className="font-semibold text-white">{p.nickname}</div>
+                          <div className="font-semibold text-white flex items-center gap-1">
+                            <span>{p.nickname}</span>
+                            {p.role === 'super_admin' && (
+                              <VerifiedBadge color={p.verifiedColor || 'blue'} size="xs" />
+                            )}
+                          </div>
                           <div className="text-neutral-400">{p.customTag || getRoleLabel(p.role)}</div>
                         </div>
                       </div>

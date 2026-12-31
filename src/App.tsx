@@ -36,6 +36,7 @@ import {
   canManageDuelsAndMail,
   canReviewTricks,
   getDefaultFrameForPlayer,
+  isNewYearThemeAvailable,
   normalizeTrickName,
   type AdminMail,
   type AppNotification,
@@ -49,9 +50,11 @@ import {
   type TrickSubmission,
   type TrickTemplate,
   type UserRole,
+  type VerifiedBadgeColor,
 } from './types/noomi';
 import { AvatarBox } from './components/AvatarBox';
 import { SnowOverlay } from './components/SnowOverlay';
+import { VerifiedBadge } from './components/VerifiedBadge';
 import { TierListView } from './components/TierListView';
 import { TricksView } from './components/TricksView';
 import { DuelsView } from './components/DuelsView';
@@ -107,10 +110,11 @@ export default function App() {
     }, durationMs);
   }, []);
 
-  // Resolve active theme
+  // Resolve active theme (fall back to crimson if seasonal New Year theme expired)
   const activeTheme: ThemeId = useMemo(() => {
-    if (currentUser) return currentUser.activeTheme || 'crimson';
-    return guestTheme;
+    const raw = currentUser ? currentUser.activeTheme || 'crimson' : guestTheme;
+    if (raw === 'newyear' && !isNewYearThemeAvailable()) return 'crimson';
+    return raw;
   }, [currentUser, guestTheme]);
 
   useEffect(() => {
@@ -172,6 +176,7 @@ export default function App() {
               ? ['crimson', 'emerald', 'amber', 'violet', 'cobalt', 'slate', 'noomifroz', 'rainbow']
               : ['crimson', 'emerald', 'amber', 'violet', 'cobalt', 'slate', 'noomifroz'],
             activeTheme: 'crimson' as ThemeId,
+            ...(isHead ? { verifiedColor: 'blue' as VerifiedBadgeColor } : {}),
             wins: 0,
             losses: 0,
             createdAt: serverTimestamp(),
@@ -991,6 +996,18 @@ export default function App() {
     }
   };
 
+  const handleChangeVerifiedColor = async (color: VerifiedBadgeColor) => {
+    if (!currentUser || currentUser.role !== 'super_admin') return;
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        verifiedColor: color,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
   const handleSaveTemplate = async (trickName: string, points: number, notes: string) => {
     if (!currentUser) return;
     try {
@@ -1118,8 +1135,11 @@ export default function App() {
       {/* Ambient red/theme glow backdrop */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 nr-ambient-glow" />
 
-      {/* Falling Snow when special NoomiFroz theme is active */}
-      <SnowOverlay active={activeTheme === 'noomifroz'} />
+      {/* Falling Snow (NoomiFroz) or Festive Sparkles (New Year until Jan 31) */}
+      <SnowOverlay
+        active={activeTheme === 'noomifroz' || activeTheme === 'newyear'}
+        mode={activeTheme === 'newyear' ? 'newyear' : 'ice'}
+      />
 
       {/* Clean 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[var(--nr-bg)]/90 backdrop-blur-md">
@@ -1171,8 +1191,11 @@ export default function App() {
                   frame={getDefaultFrameForPlayer(currentUser)}
                   size="xs"
                 />
-                <span className="text-xs font-semibold text-white max-w-[120px] truncate hidden sm:inline">
-                  {currentUser.nickname}
+                <span className="text-xs font-semibold text-white max-w-[140px] hidden sm:inline-flex items-center gap-1 min-w-0">
+                  <span className="truncate">{currentUser.nickname}</span>
+                  {currentUser.role === 'super_admin' && (
+                    <VerifiedBadge color={currentUser.verifiedColor || 'blue'} size="xs" />
+                  )}
                 </span>
               </button>
             ) : (
@@ -1367,6 +1390,7 @@ export default function App() {
         {view === 'chat' && (
           <ChatView
             currentUser={currentUser}
+            players={players}
             messages={chatMessages}
             onSendMessage={handleSendChatMessage}
             onDeleteMessage={handleDeleteChatMessage}
@@ -1413,6 +1437,7 @@ export default function App() {
             onApproveKeyRequest={handleApproveKeyRequest}
             onRejectKeyRequest={handleRejectKeyRequest}
             onReplyMail={handleReplyMail}
+            onChangeVerifiedColor={handleChangeVerifiedColor}
           />
         )}
       </main>

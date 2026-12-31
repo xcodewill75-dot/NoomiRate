@@ -77,7 +77,7 @@ service cloud.firestore {
         'uid', 'nickname', 'customTag', 'avatarUrl', 'points', 'tokens',
         'hardestTrick', 'elo', 'role', 'activeFrame', 'activeSkin',
         'ownedFrames', 'ownedSkins', 'unlockedThemes', 'activeTheme',
-        'wins', 'losses', 'createdAt', 'updatedAt'
+        'verifiedColor', 'wins', 'losses', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
       isStr(data.nickname, 1, 40) &&
@@ -94,6 +94,7 @@ service cloud.firestore {
       isBoundedList(data.ownedSkins, 50) &&
       isBoundedList(data.unlockedThemes, 30) &&
       isStr(data.activeTheme, 1, 30) &&
+      (!('verifiedColor' in data) || isStr(data.verifiedColor, 1, 24)) &&
       data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
       data.losses is int && data.losses >= 0 && data.losses <= 100000;
     }
@@ -332,7 +333,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'nickname', 'customTag', 'avatarUrl', 'activeFrame', 'activeSkin', 'activeTheme', 'updatedAt'
             ]) &&
-            (incoming().activeTheme != 'rainbow' || ('rainbow' in existing().unlockedThemes))
+            (incoming().activeTheme != 'rainbow' || ('rainbow' in existing().unlockedThemes)) &&
+            (incoming().activeSkin != 'gold_tier' || existing().points >= 5000 || existing().role == 'super_admin')
           ) ||
           // Owner purchasing shop frames/skins (tokens must strictly decrease)
           (

@@ -5,6 +5,7 @@ import {
   NOOMIFROZ_THEME,
   REGULAR_THEMES,
   getDefaultFrameForPlayer,
+  isNewYearThemeAvailable,
   type KeyRequest,
   type PlayerProfile,
   type ThemeId,
@@ -240,9 +241,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
 
+          {/* Free New Year Holiday Banner */}
+          {isNewYearThemeAvailable() && (
+            <div className="rounded-2xl p-5 border border-yellow-400/45 bg-gradient-to-r from-emerald-950/80 via-red-950/55 to-amber-950/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-base font-display font-bold text-yellow-200">
+                  Бесплатная новогодняя тема · до 31 января
+                </h3>
+                <p className="text-xs text-amber-100/85">
+                  Праздничное сочетание хвои, рубиновых огней и золотых искр доступно всем бесплатно до 31 января.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void onChangeTheme(activeTheme === 'newyear' ? 'crimson' : 'newyear')}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-red-600/85 border border-yellow-300/60 text-white hover:bg-red-500 whitespace-nowrap"
+              >
+                {activeTheme === 'newyear' ? 'Выключить новогоднюю' : 'Включить бесплатно'}
+              </button>
+            </div>
+          )}
+
           {/* Regular Color Themes */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {REGULAR_THEMES.map((theme) => {
+            {REGULAR_THEMES.filter((t) => t.id !== 'newyear' || isNewYearThemeAvailable()).map((theme) => {
               const isSelected = activeTheme === theme.id;
               const isLocked = Boolean(theme.lockedByKey) && !rainbowUnlocked;
 

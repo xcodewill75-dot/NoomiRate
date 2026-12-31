@@ -2,13 +2,16 @@ import React, { useState } from 'react';
 import { Gift, Swords, Trophy, X } from 'lucide-react';
 import {
   FRAME_CATALOG,
+  SKIN_CATALOG,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
   getRoleLabel,
+  isSkinUnlockedForPlayer,
   type FrameId,
   type PlayerProfile,
 } from '../types/noomi';
 import { AvatarBox } from './AvatarBox';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface PlayerModalProps {
   player: PlayerProfile | null;
@@ -32,8 +35,12 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
 
   const elo = getNoomiFaceLevel(player.elo);
   const frame = getDefaultFrameForPlayer(player);
+  const activeSkinMeta = SKIN_CATALOG.find((s) => s.id === player.activeSkin);
   const skinClass =
-    player.activeSkin && player.activeSkin !== 'default' && player.ownedSkins.includes(player.activeSkin)
+    player.activeSkin &&
+    player.activeSkin !== 'default' &&
+    activeSkinMeta &&
+    isSkinUnlockedForPlayer(activeSkinMeta, player)
       ? `skin-${player.activeSkin}`
       : 'nr-panel-glow';
 
@@ -57,7 +64,12 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
         <div className="flex items-center gap-4">
           <AvatarBox src={player.avatarUrl} alt={player.nickname} frame={frame} size="xl" />
           <div className="min-w-0 space-y-1">
-            <h3 className="text-2xl font-display font-bold truncate">{player.nickname}</h3>
+            <h3 className="text-2xl font-display font-bold flex items-center gap-1.5 min-w-0">
+              <span className="truncate">{player.nickname}</span>
+              {player.role === 'super_admin' && (
+                <VerifiedBadge color={player.verifiedColor || 'blue'} size="md" />
+              )}
+            </h3>
             <div className="text-xs text-neutral-300">
               {player.customTag ? `${player.customTag} · ` : ''}
               {getRoleLabel(player.role)}

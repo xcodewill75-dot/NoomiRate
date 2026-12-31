@@ -5,6 +5,7 @@ import {
   SKIN_CATALOG,
   getRoleFrame,
   getUnlockedScoreFrames,
+  isSkinUnlockedForPlayer,
   type FrameId,
   type PlayerProfile,
   type SkinId,
@@ -150,9 +151,18 @@ export const ShopView: React.FC<ShopViewProps> = ({
       {section === 'skins' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {SKIN_CATALOG.map((skin) => {
-            const owned = skin.id === 'default' || (currentUser?.ownedSkins.includes(skin.id) ?? false);
+            const owned = isSkinUnlockedForPlayer(skin, currentUser);
             const active = (currentUser?.activeSkin || 'default') === skin.id;
-            const canAfford = tokens >= skin.price;
+            const isPointsGated = Boolean(skin.requiredPoints);
+            const canAfford = !isPointsGated && tokens >= skin.price;
+
+            const priceLabel = isPointsGated
+              ? currentUser?.role === 'super_admin'
+                ? 'Сразу (Гл. админ)'
+                : `${skin.requiredPoints?.toLocaleString('ru-RU')}+ очков`
+              : skin.price === 0
+                ? 'Бесплатно'
+                : `${skin.price} NT`;
 
             return (
               <div key={skin.id} className="nr-panel rounded-2xl p-5 flex flex-col justify-between gap-4">
@@ -162,7 +172,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
                       {currentUser?.nickname || 'Игрок'}
                     </div>
                     <div className="text-xs font-mono-num text-white/90">
-                      #3
+                      #1
                     </div>
                   </div>
                   <div>
@@ -172,31 +182,43 @@ export const ShopView: React.FC<ShopViewProps> = ({
                 </div>
                 <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
                   <span className="text-xs font-mono-num text-amber-300 font-semibold">
-                    {skin.price === 0 ? 'Бесплатно' : `${skin.price} NT`}
+                    {priceLabel}
                   </span>
-                  <button
-                    type="button"
-                    disabled={busyId === skin.id || (!owned && !canAfford && Boolean(currentUser)) || active}
-                    onClick={() => handleSkinAction(skin.id, skin.price, owned)}
-                    className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 ${
-                      active
-                        ? 'bg-emerald-600/30 border border-emerald-500/50 text-emerald-200'
-                        : owned
-                          ? 'border border-white/15 bg-black/40 text-white hover:border-[var(--nr-accent-bright)]'
-                          : 'nr-btn-primary'
-                    }`}
-                  >
-                    {active ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        Надето
-                      </>
-                    ) : owned ? (
-                      'Выбрать'
-                    ) : (
-                      `Купить`
-                    )}
-                  </button>
+                  {owned ? (
+                    <button
+                      type="button"
+                      disabled={busyId === skin.id || active}
+                      onClick={() => handleSkinAction(skin.id, 0, true)}
+                      className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${
+                        active
+                          ? 'bg-emerald-600/30 border border-emerald-500/50 text-emerald-200'
+                          : 'border border-white/15 bg-black/40 text-white hover:border-[var(--nr-accent-bright)]'
+                      }`}
+                    >
+                      {active ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          Надето
+                        </>
+                      ) : (
+                        'Выбрать'
+                      )}
+                    </button>
+                  ) : isPointsGated ? (
+                    <span className="text-xs text-neutral-400 flex items-center gap-1 whitespace-nowrap font-mono-num">
+                      <Lock className="w-3.5 h-3.5" />
+                      {currentUser ? `${currentUser.points.toLocaleString('ru-RU')} / ${skin.requiredPoints?.toLocaleString('ru-RU')}` : 'Закрыто'}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === skin.id || (!canAfford && Boolean(currentUser))}
+                      onClick={() => handleSkinAction(skin.id, skin.price, false)}
+                      className="nr-btn-primary px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                    >
+                      Купить
+                    </button>
+                  )}
                 </div>
               </div>
             );

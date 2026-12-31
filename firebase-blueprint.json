@@ -20,6 +20,7 @@
         "ownedSkins": { "type": "array" },
         "unlockedThemes": { "type": "array" },
         "activeTheme": { "type": "string", "maxLength": 30 },
+        "verifiedColor": { "type": "string", "maxLength": 24 },
         "wins": { "type": "integer" },
         "losses": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },

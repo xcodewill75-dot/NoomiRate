@@ -8,7 +8,23 @@ export type ThemeId =
   | 'slate'
   | 'cobalt'
   | 'rainbow'
-  | 'noomifroz';
+  | 'noomifroz'
+  | 'newyear';
+
+export type VerifiedBadgeColor =
+  | 'blue'
+  | 'rainbow'
+  | 'red'
+  | 'crimson'
+  | 'gold'
+  | 'orange'
+  | 'emerald'
+  | 'cyan'
+  | 'ice'
+  | 'purple'
+  | 'pink'
+  | 'lime'
+  | 'white';
 
 export type FrameId =
   | 'none'
@@ -29,6 +45,7 @@ export type FrameId =
 
 export type SkinId =
   | 'default'
+  | 'gold_tier'
   | 'candy'
   | 'lava'
   | 'nebula'
@@ -54,6 +71,7 @@ export interface PlayerProfile {
   ownedSkins: SkinId[];
   unlockedThemes: ThemeId[];
   activeTheme: ThemeId;
+  verifiedColor?: VerifiedBadgeColor;
   wins: number;
   losses: number;
   createdAt?: unknown;
@@ -341,7 +359,51 @@ export interface SkinCatalogItem {
   description: string;
   price: number;
   previewClass: string;
+  requiredPoints?: number;
+  superAdminInstant?: boolean;
 }
+
+export function isSkinUnlockedForPlayer(
+  skin: SkinCatalogItem,
+  player: Pick<PlayerProfile, 'role' | 'points' | 'ownedSkins'> | null,
+): boolean {
+  if (skin.id === 'default') return true;
+  if (!player) return false;
+  if (skin.superAdminInstant && player.role === 'super_admin') return true;
+  if (skin.requiredPoints && player.points >= skin.requiredPoints) return true;
+  return player.ownedSkins.includes(skin.id);
+}
+
+export function isNewYearThemeAvailable(now: Date = new Date()): boolean {
+  const month = now.getMonth(); // 0 = Jan, 11 = Dec
+  const day = now.getDate();
+  // Available through January 31 (and every December holiday season)
+  if (month === 0 && day <= 31) return true;
+  if (month === 11) return true;
+  return false;
+}
+
+export interface VerifiedColorOption {
+  id: VerifiedBadgeColor;
+  label: string;
+  swatch: string;
+}
+
+export const VERIFIED_BADGE_COLORS: VerifiedColorOption[] = [
+  { id: 'blue', label: 'Синяя', swatch: '#38bdf8' },
+  { id: 'rainbow', label: 'Радужная', swatch: 'linear-gradient(120deg,#ff3b30,#ff9500,#ffd60a,#30d158,#38bdf8,#a855f7)' },
+  { id: 'red', label: 'Красная', swatch: '#ef4444' },
+  { id: 'crimson', label: 'Алая', swatch: '#e11d48' },
+  { id: 'gold', label: 'Золотая', swatch: '#facc15' },
+  { id: 'orange', label: 'Оранжевая', swatch: '#fb923c' },
+  { id: 'emerald', label: 'Изумрудная', swatch: '#10b981' },
+  { id: 'cyan', label: 'Бирюзовая', swatch: '#22d3ee' },
+  { id: 'ice', label: 'Ледяная', swatch: '#bae6fd' },
+  { id: 'purple', label: 'Фиолетовая', swatch: '#a855f7' },
+  { id: 'pink', label: 'Розовая', swatch: '#f472b6' },
+  { id: 'lime', label: 'Лайм', swatch: '#84cc16' },
+  { id: 'white', label: 'Белая', swatch: '#f8fafc' },
+];
 
 export const SKIN_CATALOG: SkinCatalogItem[] = [
   {
@@ -350,6 +412,15 @@ export const SKIN_CATALOG: SkinCatalogItem[] = [
     description: 'Бронза, серебро и золото на подиуме и графит в списке',
     price: 0,
     previewClass: 'skin-default-preview',
+  },
+  {
+    id: 'gold_tier',
+    name: 'Золотая вкладка',
+    description: 'Сияющая золотая вкладка твоего места. Гл. админу — сразу, игрокам — за 5 000+ очков',
+    price: 0,
+    requiredPoints: 5000,
+    superAdminInstant: true,
+    previewClass: 'skin-gold_tier',
   },
   {
     id: 'candy',
@@ -420,6 +491,12 @@ export interface ThemeMeta {
 
 export const REGULAR_THEMES: ThemeMeta[] = [
   { id: 'crimson', name: 'Красный обсидиан', swatch: '#dc2626', description: 'Классическая чёрно-красная тема с сиянием' },
+  {
+    id: 'newyear',
+    name: 'Новогодняя (до 31 января)',
+    swatch: 'linear-gradient(135deg,#0f3d2e 0%,#dc2626 55%,#facc15 100%)',
+    description: 'Бесплатная праздничная тема: ёлка, рубиновые огни, золотые искры и снег',
+  },
   { id: 'emerald', name: 'Изумрудная тень', swatch: '#10b981', description: 'Тёмный графит и нефритовое свечение' },
   { id: 'amber', name: 'Янтарный закат', swatch: '#f59e0b', description: 'Угольная база и тёплый золотой акцент' },
   { id: 'violet', name: 'Фиолетовая ночь', swatch: '#a855f7', description: 'Глубокий чёрный и аметистовое сияние' },
