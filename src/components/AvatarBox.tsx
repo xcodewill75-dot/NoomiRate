@@ -2,9 +2,11 @@ import React, { useEffect, useId, useState } from 'react';
 import { User } from 'lucide-react';
 import {
   getDecorCoords,
+  getTextureMeta,
   type CustomFrameConfig,
   type FrameDecorItem,
   type FrameId,
+  type FrameMaterialTextureId,
   type FrameTextureId,
 } from '../types/noomi';
 
@@ -13,8 +15,37 @@ interface AvatarBoxProps {
   alt: string;
   frame?: FrameId;
   customFrame?: CustomFrameConfig | null;
+  texture?: FrameMaterialTextureId | null;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   className?: string;
+}
+
+const TEXTURE_PAD_PX: Record<NonNullable<AvatarBoxProps['size']>, number> = {
+  xs: 2,
+  sm: 3,
+  md: 4,
+  lg: 6,
+  xl: 7,
+  '2xl': 10,
+};
+
+function getTextureRingGlow(textureId: FrameMaterialTextureId): string {
+  switch (textureId) {
+    case 'tex_galaxy':
+      return '0 0 18px rgba(168, 85, 247, 0.72), 0 0 8px rgba(56, 189, 248, 0.45), inset 0 0 6px rgba(255,255,255,0.28)';
+    case 'tex_ice':
+      return '0 0 16px rgba(125, 211, 252, 0.62), inset 0 0 6px rgba(255,255,255,0.35)';
+    case 'tex_water':
+      return '0 0 14px rgba(56, 189, 248, 0.55), inset 0 0 5px rgba(224,242,254,0.3)';
+    case 'tex_grass':
+      return '0 0 12px rgba(34, 197, 94, 0.48), inset 0 0 4px rgba(0,0,0,0.25)';
+    case 'tex_paper':
+      return '0 0 12px rgba(248, 250, 252, 0.32), inset 0 0 4px rgba(0,0,0,0.2)';
+    case 'tex_wood':
+      return '0 0 12px rgba(120, 53, 15, 0.5), inset 0 0 4px rgba(0,0,0,0.35)';
+    default:
+      return 'none';
+  }
 }
 
 const SIZE_CLASSES: Record<NonNullable<AvatarBoxProps['size']>, string> = {
@@ -348,6 +379,7 @@ export const AvatarBox: React.FC<AvatarBoxProps> = ({
   alt,
   frame = 'none',
   customFrame = null,
+  texture = 'none',
   size = 'md',
   className = '',
 }) => {
@@ -359,14 +391,25 @@ export const AvatarBox: React.FC<AvatarBoxProps> = ({
   }, [src]);
 
   const sizeClass = SIZE_CLASSES[size];
+  const textureMeta = getTextureMeta(texture);
+  const textureRingStyle: React.CSSProperties | null = textureMeta
+    ? {
+        backgroundImage: `url(${textureMeta.imageUrl})`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        boxShadow: getTextureRingGlow(textureMeta.id),
+      }
+    : null;
 
   // Custom Frame created in «Создание рамок»
   if (frame === 'custom' && customFrame) {
     const radiusClass = getRadiusClass(customFrame.baseShape, size);
     const padScale = size === 'xs' ? 0.55 : size === 'sm' ? 0.7 : size === 'md' ? 0.85 : size === '2xl' ? 1.5 : 1;
-    const borderPx = Math.max(2, Math.round(customFrame.thickness * padScale));
-    const isRainbow = customFrame.texture === 'rainbow';
-    const isSparkle = customFrame.texture === 'sparkle';
+    const borderPx = textureMeta
+      ? Math.max(TEXTURE_PAD_PX[size], Math.round(customFrame.thickness * padScale))
+      : Math.max(2, Math.round(customFrame.thickness * padScale));
+    const isRainbow = !textureMeta && customFrame.texture === 'rainbow';
+    const isSparkle = customFrame.texture === 'sparkle' || textureMeta?.id === 'tex_galaxy';
     const isShiny = customFrame.texture === 'shiny' || customFrame.texture === 'fire_shiny';
     const decorSizes = DECOR_PIXEL_SIZE[size];
 
@@ -379,7 +422,7 @@ export const AvatarBox: React.FC<AvatarBoxProps> = ({
             isRainbow ? 'nr-custom-rainbow' : ''
           } ${isSparkle ? 'nr-custom-sparkle' : ''}`}
           style={{
-            ...getFrameOuterStyle(customFrame),
+            ...(textureRingStyle || getFrameOuterStyle(customFrame)),
             padding: `${borderPx}px`,
           }}
         >
@@ -445,39 +488,80 @@ export const AvatarBox: React.FC<AvatarBoxProps> = ({
   }
 
   const frameClass = frame === 'custom' ? 'frame-none' : `frame-${frame}`;
+  const innerRadius =
+    size === '2xl' ? 'rounded-[18px]' : size === 'xl' ? 'rounded-[11px]' : size === 'xs' ? 'rounded-[4px]' : size === 'sm' ? 'rounded-[6px]' : 'rounded-[8px]';
 
   return (
     <div
       className={`relative shrink-0 aspect-square overflow-visible ${sizeClass} ${className}`}
     >
-      <div
-        className={`w-full h-full aspect-square overflow-hidden bg-neutral-900 ${sizeClass} ${frameClass}`}
-      >
-        {src && !failed ? (
-          <img
-            src={src}
-            alt={alt}
-            referrerPolicy="no-referrer"
-            onError={() => setFailed(true)}
-            /* Explicitly stretched 1x1 (object-fill) per product requirement */
-            className="w-full h-full object-fill block"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-800 to-neutral-950 text-neutral-400">
-            <User
-              className={
-                size === '2xl'
-                  ? 'w-16 h-16'
-                  : size === 'xl'
-                    ? 'w-12 h-12'
-                    : size === 'lg'
-                      ? 'w-8 h-8'
-                      : 'w-4 h-4'
-              }
-            />
+      {textureRingStyle ? (
+        <div
+          className={`w-full h-full aspect-square ${sizeClass} ${
+            textureMeta?.id === 'tex_galaxy' ? 'nr-custom-sparkle' : ''
+          }`}
+          style={{
+            ...textureRingStyle,
+            padding: `${TEXTURE_PAD_PX[size]}px`,
+          }}
+        >
+          <div className={`w-full h-full aspect-square overflow-hidden bg-neutral-900 ${innerRadius}`}>
+            {src && !failed ? (
+              <img
+                src={src}
+                alt={alt}
+                referrerPolicy="no-referrer"
+                onError={() => setFailed(true)}
+                /* Explicitly stretched 1x1 (object-fill) per product requirement */
+                className="w-full h-full object-fill block"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-800 to-neutral-950 text-neutral-400">
+                <User
+                  className={
+                    size === '2xl'
+                      ? 'w-16 h-16'
+                      : size === 'xl'
+                        ? 'w-12 h-12'
+                        : size === 'lg'
+                          ? 'w-8 h-8'
+                          : 'w-4 h-4'
+                  }
+                />
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div
+          className={`w-full h-full aspect-square overflow-hidden bg-neutral-900 ${sizeClass} ${frameClass}`}
+        >
+          {src && !failed ? (
+            <img
+              src={src}
+              alt={alt}
+              referrerPolicy="no-referrer"
+              onError={() => setFailed(true)}
+              /* Explicitly stretched 1x1 (object-fill) per product requirement */
+              className="w-full h-full object-fill block"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-800 to-neutral-950 text-neutral-400">
+              <User
+                className={
+                  size === '2xl'
+                    ? 'w-16 h-16'
+                    : size === 'xl'
+                      ? 'w-12 h-12'
+                      : size === 'lg'
+                        ? 'w-8 h-8'
+                        : 'w-4 h-4'
+                }
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Custom jagged ice & icicles overlay for the limited "icicles" frame */}
       {frame === 'icicles' && (

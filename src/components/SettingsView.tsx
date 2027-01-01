@@ -4,6 +4,7 @@ import {
   DEFAULT_AVATARS,
   NOOMIFROZ_THEME,
   REGULAR_THEMES,
+  getActiveTextureForPlayer,
   getDefaultFrameForPlayer,
   isNewYearThemeAvailable,
   parseCustomFrame,
@@ -411,6 +412,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               alt={nickname || 'Аватар'}
               frame={currentUser ? getDefaultFrameForPlayer(currentUser) : 'none'}
               customFrame={parseCustomFrame(currentUser?.customFrameJson)}
+              texture={getActiveTextureForPlayer(currentUser)}
               size="xl"
             />
             <div className="space-y-2 text-xs text-neutral-300 flex-1 w-full">

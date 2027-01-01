@@ -1,12 +1,17 @@
 import React, { useState } from 'react';
-import { Check, Coins, Lock, ShoppingBag, Sparkles, Store, Trash2 } from 'lucide-react';
+import { Check, Coins, Layers, Lock, ShoppingBag, Sparkles, Store, Trash2 } from 'lucide-react';
 import {
   FRAME_CATALOG,
   SKIN_CATALOG,
+  TEXTURE_CATALOG,
+  getActiveTextureForPlayer,
   isFrameUnlockedForPlayer,
   isSkinUnlockedForPlayer,
+  isTextureUnlockedForPlayer,
+  isTextureVisibleToPlayer,
   parseCustomFrame,
   type FrameId,
+  type FrameMaterialTextureId,
   type MarketFrame,
   type PlayerProfile,
   type SkinId,
@@ -20,6 +25,8 @@ interface ShopViewProps {
   onEquipFrame: (frameId: FrameId) => Promise<void>;
   onBuySkin: (skinId: SkinId, price: number) => Promise<void>;
   onEquipSkin: (skinId: SkinId) => Promise<void>;
+  onBuyTexture: (textureId: Exclude<FrameMaterialTextureId, 'none'>, price: number) => Promise<void>;
+  onEquipTexture: (textureId: FrameMaterialTextureId) => Promise<void>;
   onBuyMarketFrame: (item: MarketFrame) => Promise<void>;
   onEquipMarketFrame: (item: MarketFrame) => Promise<void>;
   onDeleteMarketFrame: (item: MarketFrame) => Promise<void>;
@@ -34,15 +41,20 @@ export const ShopView: React.FC<ShopViewProps> = ({
   onEquipFrame,
   onBuySkin,
   onEquipSkin,
+  onBuyTexture,
+  onEquipTexture,
   onBuyMarketFrame,
   onEquipMarketFrame,
   onDeleteMarketFrame,
   onOpenFrameCreator,
   onSignInPrompt,
 }) => {
-  const [section, setSection] = useState<'skins' | 'frames' | 'community'>('skins');
+  const [section, setSection] = useState<'skins' | 'frames' | 'textures' | 'community'>('skins');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const visibleTextures = TEXTURE_CATALOG.filter((t) => isTextureVisibleToPlayer(t, currentUser));
+  const activeTexture = getActiveTextureForPlayer(currentUser);
 
   const tokens = currentUser?.tokens ?? 0;
   const isSuper = currentUser?.role === 'super_admin';
@@ -142,6 +154,16 @@ export const ShopView: React.FC<ShopViewProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => setSection('textures')}
+          className={`px-4 py-2 rounded-md text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
+            section === 'textures' ? 'bg-[var(--nr-accent)] text-white' : 'text-neutral-400 hover:text-white'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5" />
+          Текстуры ({visibleTextures.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setSection('community')}
           className={`px-4 py-2 rounded-md text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
             section === 'community' ? 'bg-[var(--nr-accent)] text-white' : 'text-neutral-400 hover:text-white'
@@ -164,7 +186,166 @@ export const ShopView: React.FC<ShopViewProps> = ({
         </div>
       )}
 
-      {section === 'community' ? (
+      {section === 'textures' ? (
+        <div className="space-y-5">
+          <div className="nr-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-display font-bold flex items-center gap-2">
+                <Layers className="w-5 h-5 text-[var(--nr-accent-bright)]" />
+                Текстуры для рамки аватара
+              </h3>
+              <p className="text-xs text-[var(--nr-text-muted)] mt-0.5">
+                Купи текстуру и надень её прямо поверх любой рамки — дерево, трава, бумага, вода или лёд.
+              </p>
+            </div>
+            {currentUser && activeTexture !== 'none' && (
+              <button
+                type="button"
+                disabled={busyId === 'tex_none'}
+                onClick={async () => {
+                  setBusyId('tex_none');
+                  setMsg(null);
+                  try {
+                    await onEquipTexture('none');
+                    setMsg({ type: 'ok', text: 'Текстура снята с рамки.' });
+                  } catch (err) {
+                    setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Ошибка.' });
+                  } finally {
+                    setBusyId(null);
+                  }
+                }}
+                className="px-3.5 py-2 rounded-lg border border-white/15 bg-black/40 text-xs font-semibold text-neutral-200 hover:text-white hover:border-[var(--nr-accent-bright)] whitespace-nowrap"
+              >
+                Снять текстуру
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {visibleTextures.map((tex) => {
+              const owned = isTextureUnlockedForPlayer(tex.id, currentUser);
+              const active = activeTexture === tex.id;
+              const canAfford = tokens >= tex.price;
+
+              return (
+                <div
+                  key={tex.id}
+                  className={`rounded-2xl overflow-hidden flex flex-col justify-between ${
+                    tex.secret ? 'nr-panel-glow border border-purple-400/50' : 'nr-panel'
+                  }`}
+                >
+                  <div>
+                    <div
+                      className="h-28 w-full relative overflow-hidden"
+                      style={{
+                        backgroundImage: `url(${tex.imageUrl})`,
+                        backgroundSize: 'cover',
+                        backgroundPosition: 'center',
+                      }}
+                    >
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+                      {tex.secret && (
+                        <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-purple-600/85 border border-purple-300/40 text-[10px] font-bold uppercase tracking-wide text-white">
+                          Секретная
+                        </span>
+                      )}
+                      <div className="absolute bottom-3 left-4 flex items-center gap-3">
+                        <AvatarBox
+                          src={currentUser?.avatarUrl}
+                          alt={tex.name}
+                          frame="none"
+                          texture={tex.id}
+                          size="md"
+                        />
+                        <div>
+                          <div className="font-display font-bold text-base text-white drop-shadow">
+                            {tex.name}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="p-4">
+                      <p className="text-xs text-[var(--nr-text-muted)]">{tex.description}</p>
+                    </div>
+                  </div>
+
+                  <div className="px-4 pb-4 pt-3 border-t border-white/10 flex items-center justify-between gap-3">
+                    <span className="text-xs font-mono-num text-amber-300 font-semibold">
+                      {tex.secret
+                        ? isSuper
+                          ? 'Только у гл. админа'
+                          : 'Подарок от гл. админа'
+                        : `${tex.price} NT`}
+                    </span>
+
+                    {owned ? (
+                      <button
+                        type="button"
+                        disabled={busyId === tex.id || active}
+                        onClick={async () => {
+                          if (!currentUser) {
+                            onSignInPrompt();
+                            return;
+                          }
+                          setBusyId(tex.id);
+                          setMsg(null);
+                          try {
+                            await onEquipTexture(tex.id);
+                            setMsg({ type: 'ok', text: `Текстура «${tex.name}» надета на вашу рамку!` });
+                          } catch (err) {
+                            setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Ошибка.' });
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${
+                          active
+                            ? 'bg-emerald-600/30 border border-emerald-500/50 text-emerald-200'
+                            : 'border border-white/15 bg-black/40 text-white hover:border-[var(--nr-accent-bright)]'
+                        }`}
+                      >
+                        {active ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            Надето
+                          </>
+                        ) : (
+                          'Надеть на рамку'
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId === tex.id || (!canAfford && Boolean(currentUser))}
+                        onClick={async () => {
+                          if (!currentUser) {
+                            onSignInPrompt();
+                            return;
+                          }
+                          setBusyId(tex.id);
+                          setMsg(null);
+                          try {
+                            await onBuyTexture(tex.id, tex.price);
+                            setMsg({ type: 'ok', text: `Текстура «${tex.name}» куплена и надета на вашу рамку!` });
+                          } catch (err) {
+                            setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Ошибка покупки.' });
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="nr-btn-primary px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Купить
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : section === 'community' ? (
         <div className="space-y-5">
           <div className="nr-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
             <div>

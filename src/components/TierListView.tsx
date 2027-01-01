@@ -4,6 +4,7 @@ import {
   HERO_BANNER_URL,
   NOOMIFROZ_BG_URL,
   SKIN_CATALOG,
+  getActiveTextureForPlayer,
   getCurrentWeekInfo,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
@@ -218,6 +219,7 @@ export const TierListView: React.FC<TierListViewProps> = ({
                         alt={player.nickname}
                         frame={frame}
                         customFrame={parseCustomFrame(player.customFrameJson)}
+                        texture={getActiveTextureForPlayer(player)}
                         size="xl"
                       />
                       <div className="min-w-0 space-y-1">
@@ -430,6 +432,7 @@ export const TierListView: React.FC<TierListViewProps> = ({
                               alt={player.nickname}
                               frame={frame}
                               customFrame={parseCustomFrame(player.customFrameJson)}
+                              texture={getActiveTextureForPlayer(player)}
                               size="sm"
                             />
                             <div className="min-w-0">

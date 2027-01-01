@@ -22,6 +22,8 @@
         "activeTheme": { "type": "string", "maxLength": 30 },
         "verifiedColor": { "type": "string", "maxLength": 24 },
         "customFrameJson": { "type": "string", "maxLength": 3000 },
+        "activeTexture": { "type": "string", "maxLength": 32 },
+        "ownedTextures": { "type": "array" },
         "medalsGold": { "type": "integer" },
         "medalsSilver": { "type": "integer" },
         "medalsBronze": { "type": "integer" },

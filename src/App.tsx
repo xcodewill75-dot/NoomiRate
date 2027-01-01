@@ -31,10 +31,14 @@ import { auth, db, googleProvider, handleFirestoreError, OperationType } from '.
 import { triggerBrowserPush } from './lib/upload';
 import {
   DEFAULT_AVATARS,
+  FRAME_CATALOG,
   HEAD_ADMIN_EMAIL,
+  SKIN_CATALOG,
+  TEXTURE_CATALOG,
   calculateNoomiTokens,
   canManageDuelsAndMail,
   canReviewTricks,
+  getActiveTextureForPlayer,
   getCurrentWeekInfo,
   getDefaultFrameForPlayer,
   isNewYearThemeAvailable,
@@ -45,6 +49,7 @@ import {
   type ChatMessage,
   type Duel,
   type FrameId,
+  type FrameMaterialTextureId,
   type KeyRequest,
   type MarketFrame,
   type PlayerProfile,
@@ -1026,19 +1031,114 @@ export default function App() {
     }
   };
 
+  const handleBuyTexture = async (
+    textureId: Exclude<FrameMaterialTextureId, 'none'>,
+    price: number,
+  ) => {
+    if (!currentUser) return;
+    const meta = TEXTURE_CATALOG.find((t) => t.id === textureId);
+    if (!meta || (meta.secret && currentUser.role !== 'super_admin')) {
+      throw new Error('Эта текстура недоступна для покупки.');
+    }
+    if (currentUser.tokens < price) throw new Error('Недостаточно NoomiTokens.');
+    try {
+      const nextOwned = Array.from(new Set([...(currentUser.ownedTextures || []), textureId])).slice(0, 20);
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        tokens: currentUser.tokens - price,
+        ownedTextures: nextOwned,
+        activeTexture: textureId,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleEquipTexture = async (textureId: FrameMaterialTextureId) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'players', currentUser.uid), {
+        activeTexture: textureId,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
   const handleGiftFrame = async (target: PlayerProfile, frameId: FrameId) => {
+    const meta = FRAME_CATALOG.find((f) => f.id === frameId);
     try {
       await updateDoc(doc(db, 'players', target.uid), {
-        ownedFrames: Array.from(new Set([...target.ownedFrames, frameId])),
+        ownedFrames: Array.from(new Set([...target.ownedFrames, frameId])).slice(0, 50),
         activeFrame: frameId,
         updatedAt: serverTimestamp(),
       });
       await pushNotification(
         target.uid,
         'Подарок от главного админа!',
-        `Вам подарили новую рамку профиля! Проверьте магазин или свой профиль.`,
+        `Вам подарили рамку «${meta?.name || frameId}»! Проверьте свой профиль.`,
         'gift',
       );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleGiftSkin = async (target: PlayerProfile, skinId: SkinId) => {
+    const meta = SKIN_CATALOG.find((s) => s.id === skinId);
+    try {
+      await updateDoc(doc(db, 'players', target.uid), {
+        ownedSkins: Array.from(new Set([...target.ownedSkins, skinId])).slice(0, 50),
+        activeSkin: skinId,
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        target.uid,
+        'Подарок от главного админа!',
+        `Вам подарили вкладку «${meta?.name || skinId}»! Она уже надета на ваш профиль.`,
+        'gift',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleGiftTexture = async (
+    target: PlayerProfile,
+    textureId: Exclude<FrameMaterialTextureId, 'none'>,
+  ) => {
+    const meta = TEXTURE_CATALOG.find((t) => t.id === textureId);
+    try {
+      const nextOwned = Array.from(new Set([...(target.ownedTextures || []), textureId])).slice(0, 20);
+      await updateDoc(doc(db, 'players', target.uid), {
+        ownedTextures: nextOwned,
+        activeTexture: textureId,
+        updatedAt: serverTimestamp(),
+      });
+      await pushNotification(
+        target.uid,
+        meta?.secret ? 'Секретный подарок от гл. админа!' : 'Подарок от главного админа!',
+        `Вам подарили текстуру рамки «${meta?.name || textureId}»! Она уже надета на ваш аватар.`,
+        'gift',
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'players');
+    }
+  };
+
+  const handleRevokeTexture = async (
+    target: PlayerProfile,
+    textureId: Exclude<FrameMaterialTextureId, 'none'>,
+  ) => {
+    if (!currentUser || currentUser.role !== 'super_admin') return;
+    try {
+      const nextOwned = (target.ownedTextures || []).filter((id) => id !== textureId);
+      await updateDoc(doc(db, 'players', target.uid), {
+        ownedTextures: nextOwned,
+        ...(target.activeTexture === textureId ? { activeTexture: 'none' as FrameMaterialTextureId } : {}),
+        updatedAt: serverTimestamp(),
+      });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, 'players');
     }
@@ -1470,6 +1570,7 @@ export default function App() {
                   alt={currentUser.nickname}
                   frame={getDefaultFrameForPlayer(currentUser)}
                   customFrame={parseCustomFrame(currentUser.customFrameJson)}
+                  texture={getActiveTextureForPlayer(currentUser)}
                   size="xs"
                 />
                 <span className="text-xs font-semibold text-white max-w-[140px] hidden sm:inline-flex items-center gap-1 min-w-0">
@@ -1675,6 +1776,8 @@ export default function App() {
             onEquipFrame={handleEquipFrame}
             onBuySkin={handleBuySkin}
             onEquipSkin={handleEquipSkin}
+            onBuyTexture={handleBuyTexture}
+            onEquipTexture={handleEquipTexture}
             onBuyMarketFrame={handleBuyMarketFrame}
             onEquipMarketFrame={handleEquipMarketFrame}
             onDeleteMarketFrame={handleDeleteMarketFrame}
@@ -1773,6 +1876,9 @@ export default function App() {
           setView('tricks');
         }}
         onGiftFrame={handleGiftFrame}
+        onGiftSkin={handleGiftSkin}
+        onGiftTexture={handleGiftTexture}
+        onRevokeTexture={handleRevokeTexture}
         onAdjustTokens={handleAdjustTokens}
         onAdjustElo={handleAdjustElo}
       />

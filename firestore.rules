@@ -77,7 +77,7 @@ service cloud.firestore {
         'uid', 'nickname', 'customTag', 'avatarUrl', 'points', 'tokens',
         'hardestTrick', 'elo', 'role', 'activeFrame', 'activeSkin',
         'ownedFrames', 'ownedSkins', 'unlockedThemes', 'activeTheme',
-        'verifiedColor', 'customFrameJson', 'medalsGold', 'medalsSilver', 'medalsBronze',
+        'verifiedColor', 'customFrameJson', 'activeTexture', 'ownedTextures', 'medalsGold', 'medalsSilver', 'medalsBronze',
         'wins', 'losses', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
@@ -97,6 +97,8 @@ service cloud.firestore {
       isStr(data.activeTheme, 1, 30) &&
       (!('verifiedColor' in data) || isStr(data.verifiedColor, 1, 24)) &&
       (!('customFrameJson' in data) || isStr(data.customFrameJson, 0, 3000)) &&
+      (!('activeTexture' in data) || isStr(data.activeTexture, 0, 32)) &&
+      (!('ownedTextures' in data) || isBoundedList(data.ownedTextures, 20)) &&
       (!('medalsGold' in data) || (data.medalsGold is int && data.medalsGold >= 0 && data.medalsGold <= 10000)) &&
       (!('medalsSilver' in data) || (data.medalsSilver is int && data.medalsSilver >= 0 && data.medalsSilver <= 10000)) &&
       (!('medalsBronze' in data) || (data.medalsBronze is int && data.medalsBronze >= 0 && data.medalsBronze <= 10000)) &&
@@ -370,23 +372,42 @@ service cloud.firestore {
             incoming().points >= existing().points &&
             incoming().tokens >= existing().tokens
           ) ||
-          // Owner editing profile cosmetics (nickname, tag, avatar, equipped frame/skin/theme)
+          // Owner editing profile cosmetics (nickname, tag, avatar, equipped frame/skin/texture/theme)
           (
             request.auth.uid == uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'nickname', 'customTag', 'avatarUrl', 'activeFrame', 'activeSkin', 'activeTheme', 'customFrameJson', 'updatedAt'
+              'nickname', 'customTag', 'avatarUrl', 'activeFrame', 'activeSkin', 'activeTexture', 'activeTheme', 'customFrameJson', 'updatedAt'
             ]) &&
             (incoming().activeTheme != 'rainbow' || ('rainbow' in existing().unlockedThemes)) &&
-            (incoming().activeSkin != 'gold_tier' || existing().points >= 5000 || existing().role == 'super_admin')
+            (incoming().activeSkin != 'gold_tier' || existing().points >= 5000 || existing().role == 'super_admin') &&
+            (
+              !('activeTexture' in incoming()) ||
+              incoming().activeTexture == 'none' ||
+              incoming().activeTexture == '' ||
+              existing().role == 'super_admin' ||
+              ('ownedTextures' in existing() && incoming().activeTexture in existing().ownedTextures)
+            )
           ) ||
-          // Owner purchasing shop frames/skins/market frames (tokens must strictly decrease)
+          // Owner purchasing shop frames/skins/textures/market frames (tokens must strictly decrease)
           (
             request.auth.uid == uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'tokens', 'ownedFrames', 'ownedSkins', 'activeFrame', 'activeSkin', 'customFrameJson', 'updatedAt'
+              'tokens', 'ownedFrames', 'ownedSkins', 'ownedTextures', 'activeFrame', 'activeSkin', 'activeTexture', 'customFrameJson', 'updatedAt'
             ]) &&
             incoming().tokens < existing().tokens &&
-            incoming().tokens >= 0
+            incoming().tokens >= 0 &&
+            (
+              !('ownedTextures' in incoming()) ||
+              !('tex_galaxy' in incoming().ownedTextures) ||
+              existing().role == 'super_admin' ||
+              ('ownedTextures' in existing() && 'tex_galaxy' in existing().ownedTextures)
+            ) &&
+            (
+              !('activeTexture' in incoming()) ||
+              incoming().activeTexture != 'tex_galaxy' ||
+              existing().role == 'super_admin' ||
+              ('ownedTextures' in existing() && 'tex_galaxy' in existing().ownedTextures)
+            )
           ) ||
           // Owner unlocking rainbow theme via single-use key
           (

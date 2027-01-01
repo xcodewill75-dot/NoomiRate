@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon, Loader2, Reply, Send, Trash2, Video, X } from 'lucide-react';
 import {
   canManageDuelsAndMail,
+  getActiveTextureForPlayer,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
   getRoleLabel,
@@ -139,6 +140,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   alt={m.senderName}
                   frame={liveSender ? getDefaultFrameForPlayer(liveSender) : m.senderFrame}
                   customFrame={parseCustomFrame(liveSender?.customFrameJson)}
+                  texture={getActiveTextureForPlayer(liveSender)}
                   size="sm"
                 />
                 <div className={`max-w-[78%] space-y-1 ${isMine ? 'items-end flex flex-col' : ''}`}>

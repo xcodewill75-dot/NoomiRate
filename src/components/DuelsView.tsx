@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Check, Loader2, Swords, Trophy, Upload, X } from 'lucide-react';
 import {
   canManageDuelsAndMail,
+  getActiveTextureForPlayer,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
   parseCustomFrame,
@@ -291,6 +292,7 @@ export const DuelsView: React.FC<DuelsViewProps> = ({
                                 alt={side.name}
                                 frame={side.player ? getDefaultFrameForPlayer(side.player) : 'none'}
                                 customFrame={parseCustomFrame(side.player?.customFrameJson)}
+                                texture={getActiveTextureForPlayer(side.player)}
                                 size="sm"
                               />
                               <div className="min-w-0">

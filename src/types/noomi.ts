@@ -152,6 +152,15 @@ export type SkinId =
   | 'crimson_flux'
   | 'sakura';
 
+export type FrameMaterialTextureId =
+  | 'none'
+  | 'tex_wood'
+  | 'tex_grass'
+  | 'tex_paper'
+  | 'tex_water'
+  | 'tex_ice'
+  | 'tex_galaxy';
+
 export interface PlayerProfile {
   uid: string;
   nickname: string;
@@ -164,8 +173,10 @@ export interface PlayerProfile {
   role: UserRole;
   activeFrame: FrameId;
   activeSkin: SkinId;
+  activeTexture?: FrameMaterialTextureId;
   ownedFrames: FrameId[];
   ownedSkins: SkinId[];
+  ownedTextures?: FrameMaterialTextureId[];
   unlockedThemes: ThemeId[];
   activeTheme: ThemeId;
   verifiedColor?: VerifiedBadgeColor;
@@ -677,6 +688,98 @@ export const FRAME_CATALOG: FrameCatalogItem[] = [
   { id: 'plasma', name: 'Неоновая плазма', description: 'Живой электрический ореол вокруг аватара', price: 75, category: 'shop' },
   { id: 'obsidian_diamond', name: 'Тёмный алмаз', description: 'Редкая чёрно-белая оправа с острым блеском', price: 95, category: 'shop' },
 ];
+
+export interface FrameMaterialCatalogItem {
+  id: Exclude<FrameMaterialTextureId, 'none'>;
+  name: string;
+  description: string;
+  price: number;
+  imageUrl: string;
+  secret?: boolean;
+}
+
+export const TEXTURE_CATALOG: FrameMaterialCatalogItem[] = [
+  {
+    id: 'tex_wood',
+    name: 'Дерево',
+    description: 'Натуральная текстура тёмного дерева на контур рамки',
+    price: 20,
+    imageUrl: '/assets/aistudio/IMG_2182_3460e534.jpeg',
+  },
+  {
+    id: 'tex_grass',
+    name: 'Трава',
+    description: 'Сочная изумрудная трава для твоей рамки аватара',
+    price: 30,
+    imageUrl: '/assets/aistudio/IMG_2183_6532019e.jpeg',
+  },
+  {
+    id: 'tex_paper',
+    name: 'Бумага',
+    description: 'Стильная фактура мятой белой бумаги',
+    price: 35,
+    imageUrl: '/assets/aistudio/IMG_2184_cf04841c.jpeg',
+  },
+  {
+    id: 'tex_water',
+    name: 'Вода',
+    description: 'Чистая морская рябь с глубоким синим оттенком',
+    price: 45,
+    imageUrl: '/assets/aistudio/IMG_2181_9cf80f04.jpeg',
+  },
+  {
+    id: 'tex_ice',
+    name: 'Лёд',
+    description: 'Царапанный морозный лёд и арктический холод',
+    price: 75,
+    imageUrl: '/assets/aistudio/IMG_2180_37eac2e2.jpeg',
+  },
+  {
+    id: 'tex_galaxy',
+    name: 'Галактика',
+    description: 'Секретная космическая текстура главного админа — можно получить только в подарок',
+    price: 0,
+    imageUrl: '/assets/aistudio/IMG_2179_756bf317.jpeg',
+    secret: true,
+  },
+];
+
+export function isTextureUnlockedForPlayer(
+  textureId: FrameMaterialTextureId,
+  player: Pick<PlayerProfile, 'role' | 'ownedTextures'> | null,
+): boolean {
+  if (!textureId || textureId === 'none') return true;
+  if (!player) return false;
+  if (player.role === 'super_admin') return true;
+  return Boolean(player.ownedTextures?.includes(textureId));
+}
+
+export function isTextureVisibleToPlayer(
+  item: FrameMaterialCatalogItem,
+  player: Pick<PlayerProfile, 'role' | 'ownedTextures'> | null,
+): boolean {
+  if (!item.secret) return true;
+  if (!player) return false;
+  if (player.role === 'super_admin') return true;
+  return Boolean(player.ownedTextures?.includes(item.id));
+}
+
+export function getActiveTextureForPlayer(
+  player: Pick<PlayerProfile, 'role' | 'activeTexture' | 'ownedTextures'> | null | undefined,
+): FrameMaterialTextureId {
+  if (!player || !player.activeTexture || player.activeTexture === 'none') return 'none';
+  if (isTextureUnlockedForPlayer(player.activeTexture, player)) {
+    return player.activeTexture;
+  }
+  return 'none';
+}
+
+export function getTextureMeta(
+  textureId?: FrameMaterialTextureId | null,
+): FrameMaterialCatalogItem | null {
+  if (!textureId || textureId === 'none') return null;
+  return TEXTURE_CATALOG.find((t) => t.id === textureId) || null;
+}
 
 export interface SkinCatalogItem {
   id: SkinId;

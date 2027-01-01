@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, CheckCircle2, Clock, Link2, Loader2, Search, Upload, X, XCircle } from 'lucide-react';
 import {
   calculateNoomiTokens,
+  getActiveTextureForPlayer,
   getDefaultFrameForPlayer,
   parseCustomFrame,
   type PlayerProfile,
@@ -469,6 +470,7 @@ export const TricksView: React.FC<TricksViewProps> = ({
                         alt={ownerName}
                         frame={ownerFrame}
                         customFrame={ownerCustomFrame}
+                        texture={getActiveTextureForPlayer(liveOwner)}
                         size="sm"
                       />
                       <div className="min-w-0">

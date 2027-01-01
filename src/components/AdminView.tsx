@@ -4,6 +4,7 @@ import {
   FRAME_CATALOG,
   VERIFIED_BADGE_COLORS,
   calculateNoomiTokens,
+  getActiveTextureForPlayer,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
   getRoleLabel,
@@ -449,6 +450,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           alt={p.nickname}
                           frame={getDefaultFrameForPlayer(p)}
                           customFrame={parseCustomFrame(p.customFrameJson)}
+                          texture={getActiveTextureForPlayer(p)}
                           size="sm"
                         />
                         <div>

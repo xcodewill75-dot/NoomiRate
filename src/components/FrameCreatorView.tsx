@@ -21,6 +21,7 @@ import {
   FRAME_POSITIONS,
   FRAME_TEXTURES,
   POSITION_PRESET_COORDS,
+  getActiveTextureForPlayer,
   getDecorCoords,
   parseCustomFrame,
   serializeCustomFrame,
@@ -324,6 +325,7 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
                 alt={currentUser?.nickname || 'Аватар'}
                 frame="custom"
                 customFrame={config}
+                texture={getActiveTextureForPlayer(currentUser)}
                 size="2xl"
               />
 
@@ -395,15 +397,15 @@ export const FrameCreatorView: React.FC<FrameCreatorViewProps> = ({
             <div className="text-xs text-neutral-400">Как смотрится в тир-листе, чате и шапке:</div>
             <div className="flex items-center justify-around py-3 px-2 rounded-xl bg-black/30 border border-white/5">
               <div className="flex flex-col items-center gap-1.5">
-                <AvatarBox src={avatarSrc} alt="Подиум" frame="custom" customFrame={config} size="lg" />
+                <AvatarBox src={avatarSrc} alt="Подиум" frame="custom" customFrame={config} texture={getActiveTextureForPlayer(currentUser)} size="lg" />
                 <span className="text-[11px] text-neutral-500">Подиум</span>
               </div>
               <div className="flex flex-col items-center gap-1.5">
-                <AvatarBox src={avatarSrc} alt="Профиль" frame="custom" customFrame={config} size="md" />
+                <AvatarBox src={avatarSrc} alt="Профиль" frame="custom" customFrame={config} texture={getActiveTextureForPlayer(currentUser)} size="md" />
                 <span className="text-[11px] text-neutral-500">Профиль</span>
               </div>
               <div className="flex flex-col items-center gap-1.5">
-                <AvatarBox src={avatarSrc} alt="Чат" frame="custom" customFrame={config} size="sm" />
+                <AvatarBox src={avatarSrc} alt="Чат" frame="custom" customFrame={config} texture={getActiveTextureForPlayer(currentUser)} size="sm" />
                 <span className="text-[11px] text-neutral-500">Чат</span>
               </div>
             </div>

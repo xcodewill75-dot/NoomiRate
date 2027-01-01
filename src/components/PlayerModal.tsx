@@ -1,15 +1,19 @@
 import React, { useState } from 'react';
-import { Coins, Flame, Gift, Swords, Trophy, X, Zap } from 'lucide-react';
+import { Check, Coins, Flame, Gift, Layers, Palette, Shield, Sparkles, Swords, Trophy, X, Zap } from 'lucide-react';
 import {
   FRAME_CATALOG,
   SKIN_CATALOG,
+  TEXTURE_CATALOG,
+  getActiveTextureForPlayer,
   getDefaultFrameForPlayer,
   getNoomiFaceLevel,
   getRoleLabel,
   isSkinUnlockedForPlayer,
   parseCustomFrame,
   type FrameId,
+  type FrameMaterialTextureId,
   type PlayerProfile,
+  type SkinId,
 } from '../types/noomi';
 import { AvatarBox } from './AvatarBox';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -21,6 +25,9 @@ interface PlayerModalProps {
   onChallenge: (player: PlayerProfile) => void;
   onViewTricks: (player: PlayerProfile) => void;
   onGiftFrame: (player: PlayerProfile, frameId: FrameId) => Promise<void>;
+  onGiftSkin: (player: PlayerProfile, skinId: SkinId) => Promise<void>;
+  onGiftTexture: (player: PlayerProfile, textureId: Exclude<FrameMaterialTextureId, 'none'>) => Promise<void>;
+  onRevokeTexture?: (player: PlayerProfile, textureId: Exclude<FrameMaterialTextureId, 'none'>) => Promise<void>;
   onAdjustTokens: (player: PlayerProfile, delta: number) => Promise<void>;
   onAdjustElo: (player: PlayerProfile, nextElo: number) => Promise<void>;
 }
@@ -32,18 +39,24 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
   onChallenge,
   onViewTricks,
   onGiftFrame,
+  onGiftSkin,
+  onGiftTexture,
+  onRevokeTexture,
   onAdjustTokens,
   onAdjustElo,
 }) => {
-  const [giftFrame, setGiftFrame] = useState<FrameId>('icicles');
+  const [giftMenuOpen, setGiftMenuOpen] = useState(false);
+  const [giftTab, setGiftTab] = useState<'textures' | 'frames' | 'skins'>('textures');
   const [tokenAmount, setTokenAmount] = useState('100');
   const [eloInput, setEloInput] = useState('');
+  const [busyGift, setBusyGift] = useState<string | null>(null);
   const [adminMsg, setAdminMsg] = useState('');
 
   if (!player) return null;
 
   const elo = getNoomiFaceLevel(player.elo);
   const frame = getDefaultFrameForPlayer(player);
+  const texture = getActiveTextureForPlayer(player);
   const activeSkinMeta = SKIN_CATALOG.find((s) => s.id === player.activeSkin);
   const skinClass =
     player.activeSkin &&
@@ -53,13 +66,15 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
       ? `skin-${player.activeSkin}`
       : 'nr-panel-glow';
 
+  const isSuper = currentUser?.role === 'super_admin';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className={`${skinClass} rounded-2xl max-w-md w-full p-6 space-y-5 relative`}
+        className={`${skinClass} rounded-2xl max-w-md w-full p-6 space-y-5 relative my-auto`}
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -76,6 +91,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
             alt={player.nickname}
             frame={frame}
             customFrame={parseCustomFrame(player.customFrameJson)}
+            texture={texture}
             size="xl"
           />
           <div className="min-w-0 space-y-1">
@@ -157,35 +173,217 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
           )}
         </div>
 
-        {currentUser?.role === 'super_admin' && (
+        {isSuper && (
           <div className="pt-3 border-t border-white/10 space-y-3">
-            <div className="text-xs text-neutral-300 font-semibold">Инструменты главного админа</div>
-
-            {/* Gift frame */}
-            <div className="flex gap-2">
-              <select
-                value={giftFrame}
-                onChange={(e) => setGiftFrame(e.target.value as FrameId)}
-                className="flex-1 px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
-              >
-                {FRAME_CATALOG.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs text-neutral-300 font-semibold flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5 text-[var(--nr-accent-bright)]" />
+                Инструменты главного админа
+              </div>
               <button
                 type="button"
-                onClick={async () => {
-                  await onGiftFrame(player, giftFrame);
-                  setAdminMsg('Рамка подарена!');
+                onClick={() => {
+                  setGiftMenuOpen((prev) => !prev);
+                  setAdminMsg('');
                 }}
-                className="px-3.5 py-2 rounded-lg border border-[var(--nr-border)] bg-[var(--nr-accent-soft)] text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+                className="nr-btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Gift className="w-3.5 h-3.5" />
-                Подарить
+                {giftMenuOpen ? 'Скрыть меню' : 'Выдать'}
               </button>
             </div>
+
+            {giftMenuOpen && (
+              <div className="rounded-xl border border-white/15 bg-black/55 p-3 space-y-3">
+                <div className="flex gap-1 p-1 rounded-lg bg-black/50 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setGiftTab('textures')}
+                    className={`flex-1 py-1.5 px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 ${
+                      giftTab === 'textures' ? 'bg-[var(--nr-accent)] text-white' : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <Layers className="w-3 h-3" />
+                    Текстуры
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGiftTab('frames')}
+                    className={`flex-1 py-1.5 px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 ${
+                      giftTab === 'frames' ? 'bg-[var(--nr-accent)] text-white' : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    Рамки
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGiftTab('skins')}
+                    className={`flex-1 py-1.5 px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 ${
+                      giftTab === 'skins' ? 'bg-[var(--nr-accent)] text-white' : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <Palette className="w-3 h-3" />
+                    Вкладки
+                  </button>
+                </div>
+
+                <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                  {giftTab === 'textures' &&
+                    TEXTURE_CATALOG.map((tex) => {
+                      const alreadyHas =
+                        player.role === 'super_admin' ||
+                        Boolean(player.ownedTextures?.includes(tex.id));
+                      return (
+                        <div
+                          key={tex.id}
+                          className={`flex items-center justify-between gap-2 p-2 rounded-lg border ${
+                            tex.secret
+                              ? 'border-purple-400/50 bg-purple-950/30'
+                              : 'border-white/10 bg-white/[0.03]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="w-8 h-8 rounded-md shrink-0 border border-white/20"
+                              style={{
+                                backgroundImage: `url(${tex.imageUrl})`,
+                                backgroundSize: 'cover',
+                                backgroundPosition: 'center',
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white truncate flex items-center gap-1.5">
+                                {tex.name}
+                                {tex.secret && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/40 text-purple-100 uppercase">
+                                    Секрет
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-neutral-400">
+                                {alreadyHas ? 'Уже открыта' : tex.secret ? 'Скрыта у игроков' : `${tex.price} NT`}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {tex.secret && alreadyHas && player.role !== 'super_admin' && onRevokeTexture && (
+                              <button
+                                type="button"
+                                disabled={busyGift === tex.id}
+                                onClick={async () => {
+                                  setBusyGift(tex.id);
+                                  try {
+                                    await onRevokeTexture(player, tex.id);
+                                    setAdminMsg(`Доступ к «${tex.name}» отозван.`);
+                                  } finally {
+                                    setBusyGift(null);
+                                  }
+                                }}
+                                className="px-2 py-1 rounded-md border border-red-400/40 text-[10px] text-red-200 hover:bg-red-500/20"
+                              >
+                                Забрать
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busyGift === tex.id}
+                              onClick={async () => {
+                                setBusyGift(tex.id);
+                                try {
+                                  await onGiftTexture(player, tex.id);
+                                  setAdminMsg(`Подарена текстура «${tex.name}»! Пуш-уведомление отправлено.`);
+                                } finally {
+                                  setBusyGift(null);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-md bg-[var(--nr-accent)] text-[11px] font-semibold text-white flex items-center gap-1"
+                            >
+                              {alreadyHas ? <Check className="w-3 h-3" /> : <Gift className="w-3 h-3" />}
+                              {alreadyHas ? 'Надеть' : 'Подарить'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                  {giftTab === 'frames' &&
+                    FRAME_CATALOG.map((f) => {
+                      const alreadyHas =
+                        player.role === 'super_admin' || player.ownedFrames.includes(f.id);
+                      return (
+                        <div
+                          key={f.id}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg border border-white/10 bg-white/[0.03]"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <AvatarBox src={player.avatarUrl} alt={f.name} frame={f.id} size="xs" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white truncate">{f.name}</div>
+                              <div className="text-[10px] text-neutral-400">
+                                {alreadyHas ? 'Уже есть' : f.category === 'shop' ? `${f.price} NT` : f.requirement}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyGift === f.id}
+                            onClick={async () => {
+                              setBusyGift(f.id);
+                              try {
+                                await onGiftFrame(player, f.id);
+                                setAdminMsg(`Подарена рамка «${f.name}»! Пуш-уведомление отправлено.`);
+                              } finally {
+                                setBusyGift(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-[var(--nr-accent)] text-[11px] font-semibold text-white shrink-0"
+                          >
+                            {alreadyHas ? 'Надеть' : 'Подарить'}
+                          </button>
+                        </div>
+                      );
+                    })}
+
+                  {giftTab === 'skins' &&
+                    SKIN_CATALOG.filter((s) => s.id !== 'default').map((s) => {
+                      const alreadyHas = isSkinUnlockedForPlayer(s, player);
+                      return (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg border border-white/10 bg-white/[0.03]"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className={`w-8 h-8 rounded-md shrink-0 ${s.previewClass}`} />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white truncate">{s.name}</div>
+                              <div className="text-[10px] text-neutral-400">
+                                {alreadyHas ? 'Уже открыта' : s.requiredPoints ? `${s.requiredPoints}+ очков` : `${s.price} NT`}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyGift === s.id}
+                            onClick={async () => {
+                              setBusyGift(s.id);
+                              try {
+                                await onGiftSkin(player, s.id);
+                                setAdminMsg(`Подарена вкладка «${s.name}»! Пуш-уведомление отправлено.`);
+                              } finally {
+                                setBusyGift(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-[var(--nr-accent)] text-[11px] font-semibold text-white shrink-0"
+                          >
+                            {alreadyHas ? 'Надеть' : 'Подарить'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
 
             {/* Give Tokens */}
             <div className="flex items-center gap-2">
